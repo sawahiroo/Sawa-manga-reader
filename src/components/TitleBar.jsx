@@ -4,6 +4,7 @@ import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable 
 import { CSS } from '@dnd-kit/utilities';
 import {
   BookIcon,
+  ChevronDownIcon,
   CloseIcon,
   HeartIcon,
   HomeIcon,
@@ -20,6 +21,7 @@ import {
   SparklesIcon
 } from './Icons.jsx';
 import { computeTabLayout } from '../utils/tabLayout.js';
+import { useClippedTabs } from '../utils/useClippedTabs.js';
 
 function iconForTab(kind) {
   if (kind === 'reader') return <ScrollIcon size={14} />;
@@ -41,6 +43,7 @@ function iconForWorkspace(iconKey) {
 function SortableTab({
   tab,
   active,
+  highlighted,
   density,
   iconOnly,
   regularWidth,
@@ -67,6 +70,7 @@ function SortableTab({
       style={style}
       type="button"
       data-tab-id={tab.id}
+      data-manga-tab-match={highlighted || undefined}
       className={`browser-tab browser-tab-density-${density} ${active ? 'browser-tab-active' : ''} ${isDragging ? 'browser-tab-dragging' : ''} ${tab.pinned ? 'browser-tab-pinned' : ''} ${iconOnly ? 'browser-tab-icon-only' : ''}`}
       onClick={(event) => {
         onSelectTab(tab.id);
@@ -124,6 +128,7 @@ function TitleBar({
   onCreateWorkspace,
   canCreateWorkspace = true,
   tabs = [],
+  hoveredTabIds,
   activeTabId,
   onSelectTab,
   onCloseTab,
@@ -136,6 +141,9 @@ function TitleBar({
   queueDisabled = false
 }) {
   const tabsHostRef = useRef(null);
+  const overflowButtonRef = useRef(null);
+  const overflowMenuRef = useRef(null);
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const [availableWidth, setAvailableWidth] = useState(0);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -143,14 +151,15 @@ function TitleBar({
     const host = tabsHostRef.current;
     if (!host) return undefined;
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      setAvailableWidth(entry.contentRect.width || 0);
-    });
+    function measureWidth() {
+      const button = overflowButtonRef.current;
+      const gap = Number.parseFloat(getComputedStyle(host.parentElement).columnGap) || 0;
+      setAvailableWidth(host.clientWidth + (button ? button.offsetWidth + gap : 0));
+    }
 
+    const observer = new ResizeObserver(measureWidth);
     observer.observe(host);
-    setAvailableWidth(host.clientWidth || 0);
+    measureWidth();
 
     return () => observer.disconnect();
   }, []);
@@ -159,6 +168,39 @@ function TitleBar({
     () => computeTabLayout({ tabs, activeTabId, availableWidth }),
     [tabs, activeTabId, availableWidth]
   );
+
+  const { before, after } = useClippedTabs(tabsHostRef, tabs, Boolean(hoveredTabIds.size) || overflowOpen);
+  const clippedIds = new Set([...before, ...after]);
+  const hiddenMatch = before.some((id) => hoveredTabIds.has(id)) || after.some((id) => hoveredTabIds.has(id));
+
+  function positionOverflow(event) {
+    const menu = overflowMenuRef.current;
+    const { bottom, right } = event.currentTarget.getBoundingClientRect();
+    menu.style.top = `${bottom + 6}px`;
+    menu.style.right = `${Math.max(8, window.innerWidth - right)}px`;
+  }
+
+  function selectClippedTab(id) {
+    overflowMenuRef.current.hidePopover();
+    const element = tabsHostRef.current?.querySelector(`[data-tab-id="${window.CSS.escape(id)}"]`);
+    element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    onSelectTab(id);
+  }
+
+  useEffect(() => {
+    const menu = overflowMenuRef.current;
+    if (!menu) return undefined;
+    function syncOpen(event) {
+      setOverflowOpen(event.newState === 'open');
+    }
+    menu.addEventListener('beforetoggle', syncOpen);
+    return () => menu.removeEventListener('beforetoggle', syncOpen);
+  }, []);
+
+  useEffect(() => {
+    const menu = overflowMenuRef.current;
+    if (menu?.matches(':popover-open')) menu.hidePopover();
+  }, [activeWorkspaceId, layout.hasOverflow]);
 
   function handleDragEnd(event) {
     const { active, over } = event;
@@ -215,7 +257,7 @@ function TitleBar({
         <div className={`tabsbar-main ${layout.hasOverflow ? 'tabsbar-main-overflow' : ''}`} ref={tabsHostRef}>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={layout.visibleTabs.map((tab) => tab.id)} strategy={horizontalListSortingStrategy}>
-              <div className="tabsbar-visible-list" style={{ '--tabs-gap': `${layout.tabGap}px`, minWidth: layout.hasOverflow ? `${layout.contentWidth}px` : 0 }}>
+              <div className="tabsbar-visible-list" data-tab-list style={{ '--tabs-gap': `${layout.tabGap}px`, minWidth: layout.hasOverflow ? `${layout.contentWidth}px` : 0 }}>
                 {layout.visibleTabs.map((tab) => (
                   <SortableTab
                     key={tab.id}
@@ -225,6 +267,7 @@ function TitleBar({
                     regularWidth={layout.regularWidth}
                     pinnedWidth={layout.pinnedWidth}
                     active={tab.id === activeTabId}
+                    highlighted={hoveredTabIds.has(tab.id)}
                     onSelectTab={onSelectTab}
                     onCloseTab={onCloseTab}
                     onContextMenu={onContextMenu}
@@ -235,17 +278,36 @@ function TitleBar({
           </DndContext>
         </div>
 
+        {layout.hasOverflow && (
+          <button ref={overflowButtonRef} type="button" className="tabsbar-new tabsbar-more" title="Onglets masqués" aria-label="Onglets masqués"
+            aria-expanded={overflowOpen} aria-controls="hidden-tabs" data-manga-tab-match={hiddenMatch || undefined}
+            popovertarget="hidden-tabs" onClick={positionOverflow}>
+            <ChevronDownIcon size={14} />
+          </button>
+        )}
+        <div ref={overflowMenuRef} popover="auto" id="hidden-tabs" className="tabsbar-more-list" aria-label="Onglets masqués">
+          {overflowOpen && tabs.filter((tab) => clippedIds.has(tab.id)).map((tab) => (
+            <button type="button" key={tab.id} onClick={() => selectClippedTab(tab.id)}>
+              {iconForTab(tab.kind)}
+              <span><strong>{tab.label}</strong><small>{tab.subtitle}</small></span>
+            </button>
+          ))}
+        </div>
+
         <button className="tabsbar-new" onClick={onNewTab} title="Nouvel onglet">
           <PlusIcon size={14} />
         </button>
         <button
           className={`tabsbar-queue ${queueOpen ? 'tabsbar-queue-active' : ''}`}
           onClick={onToggleQueue}
-          title={queueDisabled ? 'Queue indisponible pendant la session neutralisee' : 'Afficher la Reading Queue'}
+          title={queueDisabled ? 'File d’attente indisponible pendant la session neutralisée' : 'File d’attente'}
+          aria-label="File d’attente"
+          aria-expanded={queueOpen}
+          aria-controls="reading-queue"
           disabled={queueDisabled}
         >
           <LayersIcon size={14} />
-          {queueCount > 0 ? <span className="tabsbar-queue-badge">{queueCount > 99 ? '99+' : queueCount}</span> : null}
+          {queueCount > 0 ? <span className="tabsbar-queue-badge" aria-hidden="true">{queueCount > 99 ? '99+' : queueCount}</span> : null}
         </button>
       </div>
 

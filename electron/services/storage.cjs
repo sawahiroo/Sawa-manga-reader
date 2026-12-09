@@ -636,11 +636,14 @@ function normalizeQueueItem(entry, index = 0) {
     id: String(entry.id || `queue-${mangaId}-${chapterId || 'manga'}-${index}`),
     mangaId,
     chapterId,
+    mangaContentId: String(entry.mangaContentId || '').trim() || null,
+    chapterContentId: String(entry.chapterContentId || '').trim() || null,
     sources,
     displaySource,
     pinned: Boolean(entry.pinned),
     deferredUntil: Number.isFinite(deferredAt) ? deferredAt : null,
-    updatedAt: String(entry.updatedAt || entry.createdAt || new Date().toISOString())
+    updatedAt: String(entry.updatedAt || entry.createdAt || new Date().toISOString()),
+    orderTime: Number.isFinite(entry.orderTime) ? entry.orderTime : null
   };
 }
 
@@ -669,7 +672,26 @@ function normalizeQueue(queue) {
   });
   return [...dedup.values()].sort((a, b) => {
     if (a.pinned !== b.pinned) return Number(b.pinned) - Number(a.pinned);
-    return new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime();
+    return (b.orderTime ?? Date.parse(b.updatedAt)) - (a.orderTime ?? Date.parse(a.updatedAt));
+  });
+}
+
+function reorderReadingQueue(ids = []) {
+  return updateStateSegments({ organization: ['readingQueue'] }, (state) => {
+    const queue = state.readingQueue || [];
+    const byId = new Map(queue.map((entry) => [entry.id, entry]));
+    const ordered = [...new Set(Array.isArray(ids) ? ids : [])].map((id) => byId.get(id)).filter(Boolean);
+    if (ordered.length < 2) return state;
+    const requestedIds = new Set(ordered.map((entry) => entry.id));
+    const pinned = ordered.filter((entry) => entry.pinned).values();
+    const unpinned = ordered.filter((entry) => !entry.pinned).values();
+    const orderTime = Date.now();
+    state.readingQueue = queue.map((entry, index) => {
+      const group = entry.pinned ? pinned : unpinned;
+      const next = requestedIds.has(entry.id) ? group.next().value : entry;
+      return { ...next, orderTime: orderTime - index };
+    });
+    return state;
   });
 }
 
@@ -2042,6 +2064,7 @@ module.exports = {
   createCollection,
   deleteCollection,
   sanitizeCollectionPatch,
+  reorderReadingQueue,
   updateCollection,
   addMangaToCollection,
   removeMangaFromCollection

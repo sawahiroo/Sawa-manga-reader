@@ -161,6 +161,7 @@ const MangaCard = memo(function MangaCard({
       aria-selected={Boolean(selected)}
       aria-label={`${selected ? 'Selectionne, ' : ''}${manga.displayTitle || 'Manga'}`}
       data-manga-id={mangaId}
+      data-manga-tab-hover={mangaId}
       onContextMenu={handleContext}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}

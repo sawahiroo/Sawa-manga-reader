@@ -37,6 +37,11 @@ function ToggleField({ label, checked, onChange }) {
   );
 }
 
+function shortcutLabel(value, fallback) {
+  return (Array.isArray(value) ? value.join('+') : value || fallback)
+    .replaceAll('ArrowLeft', '←').replaceAll('ArrowRight', '→').replace('Escape', 'Échap');
+}
+
 function KavitaReaderShell({
   manga,
   chapter,
@@ -44,6 +49,7 @@ function KavitaReaderShell({
   annotations = [],
   initialPageIndex = 0,
   autoHideUI,
+  autoNextChapter,
   readerSettings,
   shortcuts,
   tabs = [],
@@ -61,16 +67,18 @@ function KavitaReaderShell({
   onAddAnnotation,
   onDeleteAnnotation
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
   const controller = useReaderController({
     manga,
     chapter,
     chapters,
     initialPageIndex,
     autoHideUI,
+    autoNextChapter,
     readerSettings,
     shortcuts,
-    overlayPinned,
-    onExit,
+    overlayPinned: overlayPinned || helpOpen,
+    onExit: helpOpen ? () => setHelpOpen(false) : onExit,
     onOpenChapter,
     onUpdateProgress,
     onReaderSettingsChange
@@ -139,7 +147,8 @@ function KavitaReaderShell({
           splitDirection={controller.splitDirection}
           pageOffset={controller.pageOffset}
           emulateBook={controller.emulateBook}
-          onVisiblePageChange={controller.goToPage}
+          onVisiblePageChange={controller.handleWebtoonPage}
+          onLastPageReady={controller.onLastPageReady}
           webtoonRootRef={controller.webtoonRootRef}
         />
       </div>
@@ -162,7 +171,19 @@ function KavitaReaderShell({
           <span>{chapter.displayTitle || chapter.name} · progression serie {manga.progressPercent || 0}%</span>
         </div>
         <div className="kv-reader-overlay-actions">
-          <button type="button" className="kv-reader-overlay-button" title="Aide"><HelpCircle size={18} /></button>
+          <button
+            type="button"
+            className="kv-reader-overlay-button"
+            title="Aide"
+            aria-label="Aide"
+            aria-expanded={helpOpen}
+            aria-controls="kv-reader-help"
+            onClick={() => {
+              controller.setSettingsOpen(false);
+              controller.setSecondaryOpen(false);
+              setHelpOpen((value) => !value);
+            }}
+          ><HelpCircle size={18} /></button>
           <button type="button" className="kv-reader-overlay-button" onClick={addBookmark} title="Ajouter un repere"><Bookmark size={18} /></button>
           <button type="button" className="kv-reader-overlay-button" onClick={() => window.mangaAPI.minimizeWindow()} title="Minimiser"><Minus size={18} /></button>
           <button type="button" className="kv-reader-overlay-button" onClick={() => window.mangaAPI.toggleMaximizeWindow()} title="Agrandir"><Square size={15} /></button>
@@ -191,10 +212,26 @@ function KavitaReaderShell({
           <span className="kv-reader-zoom-label">{Math.round(controller.zoom * 100)}%</span>
           <button type="button" className="kv-reader-overlay-button" onClick={() => controller.setZoom(controller.zoom + 0.1)} title="Zoomer"><Plus size={18} /></button>
           <button type="button" className="kv-reader-overlay-button" onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})} title="Plein ecran"><Maximize2 size={18} /></button>
-          <button type="button" className="kv-reader-overlay-button" onClick={() => controller.setSecondaryOpen((value) => !value)} title="Notes et reperes"><MessageSquareText size={18} /></button>
-          <button type="button" className={`kv-reader-overlay-button ${controller.settingsOpen ? 'is-active' : ''}`} onClick={() => controller.setSettingsOpen((value) => !value)} title="Reglages"><Settings2 size={18} /></button>
+          <button type="button" className="kv-reader-overlay-button" onClick={() => { setHelpOpen(false); controller.setSecondaryOpen((value) => !value); }} title="Notes et reperes"><MessageSquareText size={18} /></button>
+          <button type="button" className={`kv-reader-overlay-button ${controller.settingsOpen ? 'is-active' : ''}`} onClick={() => { setHelpOpen(false); controller.setSettingsOpen((value) => !value); }} title="Reglages"><Settings2 size={18} /></button>
         </div>
       </footer>
+
+      {helpOpen ? (
+        <aside id="kv-reader-help" className="kv-reader-secondary" aria-labelledby="kv-reader-help-title" onClick={(event) => event.stopPropagation()}>
+          <div className="kv-reader-settings-header">
+            <strong id="kv-reader-help-title">Raccourcis de lecture</strong>
+            <button type="button" className="kv-reader-overlay-button" aria-label="Fermer l’aide" onClick={() => setHelpOpen(false)}><X size={16} /></button>
+          </div>
+          <dl className="kv-reader-help-list">
+            <dt>Page précédente / suivante</dt><dd><kbd>{shortcutLabel(shortcuts?.prevPage, 'ArrowLeft')}</kbd> <kbd>{shortcutLabel(shortcuts?.nextPage, 'ArrowRight')}</kbd></dd>
+            <dt>Chapitre précédent / suivant</dt><dd><kbd>{shortcutLabel(shortcuts?.prevChapter, 'Ctrl+ArrowLeft')}</kbd> <kbd>{shortcutLabel(shortcuts?.nextChapter, 'Ctrl+ArrowRight')}</kbd></dd>
+            <dt>Masquer ou afficher les commandes</dt><dd><kbd>{shortcutLabel(shortcuts?.toggleUI, 'H')}</kbd></dd>
+            <dt>Plein écran</dt><dd><kbd>{shortcutLabel(shortcuts?.toggleFullscreen, 'F')}</kbd></dd>
+            <dt>Quitter la lecture</dt><dd><kbd>{shortcutLabel(shortcuts?.exitReader, 'Escape')}</kbd></dd>
+          </dl>
+        </aside>
+      ) : null}
 
       {controller.settingsOpen ? (
         <aside className="kv-reader-settings" onClick={(event) => event.stopPropagation()}>

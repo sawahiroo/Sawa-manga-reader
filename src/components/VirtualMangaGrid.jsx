@@ -108,6 +108,18 @@ function VirtualMangaGrid({
     return () => cancelAnimationFrame(frame);
   }, [columnsMeasured, restoreToken]);
 
+  useLayoutEffect(() => {
+    if (!selectionMode || !headerOffset || !columnsMeasured) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const node = containerRef.current;
+      const headerSize = virtualizer.getMeasurements()[0]?.size || 0;
+      if (node?.clientHeight > 0 && headerSize >= node.scrollTop + node.clientHeight) {
+        node.scrollTop = headerSize;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [columnsMeasured, headerOffset, selectionMode, virtualizer]);
+
   const handleScroll = useCallback(() => {
     if (restoringRef.current) return;
     const node = containerRef.current;

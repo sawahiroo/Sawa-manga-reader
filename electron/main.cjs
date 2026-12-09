@@ -41,6 +41,7 @@ const {
   updateCollection,
   addMangaToCollection,
   removeMangaFromCollection,
+  reorderReadingQueue,
   clearDerivedArtifacts,
   getDerivedDbPath,
   getCacheDir,
@@ -77,6 +78,7 @@ const {
   removeDeletedMangaState,
   restoreReturnedTombstones
 } = require('./services/bulkTrash.cjs');
+const { TRASH_DIRECTORY, moveToLocalTrash, validateTrashDirectory } = require('./services/localTrash.cjs');
 
 const {
   scanLibrary,
@@ -2169,6 +2171,7 @@ function getIdentityAnalysisContextSignature() {
     .map((manga) => ({
       id: manga.id,
       contentId: manga.contentId || null,
+      categoryId: manga.categoryId || null,
       path: manga.path || null,
       chapters: (manga.chapters || []).map((chapter) => ({
         id: chapter.id,
@@ -2184,7 +2187,8 @@ function getIdentityAnalysisContextSignature() {
     vault: {
       locked: Boolean(state.vault?.locked),
       stealthMode: Boolean(state.vault?.stealthMode),
-      privateMangaIds: [...(state.vault?.privateMangaIds || [])].sort()
+      privateMangaIds: [...(state.vault?.privateMangaIds || [])].sort(),
+      privateCategoryIds: [...(state.vault?.privateCategoryIds || [])].sort()
     },
     identityRecords: Object.entries(state.identityRecords || {})
       .map(([id, record]) => [id, record?.contentId, record?.path, record?.strongFingerprint, record?.updatedAt])
@@ -2194,7 +2198,6 @@ function getIdentityAnalysisContextSignature() {
   };
   return crypto.createHash('sha256')
     .update(JSON.stringify({
-      stateRevision,
       sourceRevision,
       libraryIdentity,
       relevantState
@@ -3473,13 +3476,19 @@ async function performTrashScannedMangas(mangaIds, {
     ...(payload.vaultLibrary?.allMangas || [])
   ];
   const stateBeforeTrash = loadState();
-  const trashItem = async (targetPath) => {
-    if (typeof shell.trashItem === 'function') {
-      await shell.trashItem(targetPath);
-      return;
+  const trashItem = async (targetPath, context) => {
+    if (process.platform === 'win32') return moveToLocalTrash(targetPath, context);
+    try {
+      if (typeof shell.trashItem === 'function') {
+        await shell.trashItem(targetPath);
+        return;
+      }
+      if (typeof shell.moveItemToTrash === 'function' && shell.moveItemToTrash(targetPath)) return;
+      throw new Error('Le système n’a pas confirmé le déplacement vers la corbeille.');
+    } catch (error) {
+      if (process.platform !== 'linux') throw error;
+      return moveToLocalTrash(targetPath, context);
     }
-    if (typeof shell.moveItemToTrash === 'function' && shell.moveItemToTrash(targetPath)) return;
-    throw new Error('Windows n a pas confirme le deplacement vers la Corbeille.');
   };
   const result = await bulkTrashMangas({
     mangas: allMangas,
@@ -3546,9 +3555,29 @@ async function runBulkTrashJob({ job, checkpoint, isCancelled }) {
   await performTrashScannedMangas(job.payload?.mangaIds, { checkpoint, isCancelled });
 }
 
+ipcMain.handle('library:openCategoryTrash', async (_event, categoryId) => {
+  const category = loadState().categories.find((entry) => entry.id === categoryId);
+  if (!category) return { ok: false, error: 'Catégorie introuvable.' };
+  try {
+    const categoryPath = await fs.promises.realpath(category.path);
+    const directory = path.join(categoryPath, TRASH_DIRECTORY);
+    const localTrash = await validateTrashDirectory(directory).catch((error) => {
+      if (process.platform === 'linux' && error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!localTrash) {
+      await shell.openExternal('trash:///');
+      return { ok: true };
+    }
+    const error = await shell.openPath(directory);
+    return error ? { ok: false, error } : { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.code === 'ENOENT' ? 'La corbeille de cette catégorie est vide ou inaccessible.' : error.message };
+  }
+});
+
 ipcMain.handle('library:trashManga', async (_event, mangaId) => {
-  // The shared path returns buildPayloadAfterStructuralScan after Windows
-  // confirms the Trash operation, preserving the structural-scan contract.
+  // The shared path refreshes the structural scan after the move succeeds.
   const result = await performTrashScannedMangas([mangaId]);
   const nextPayload = await buildInteractivePayloadAsync({ refreshDerived: false });
   return {
@@ -5543,25 +5572,26 @@ ipcMain.handle('metadata:importComicInfo', async (_event, mangaRef, options = {}
 
 ipcMain.handle('queue:upsert', async (_event, item = {}) => {
   const payload = buildInteractivePayload({ refreshDerived: false });
-  const manga = findMangaByReference(payload.library, item.mangaId);
-  const chapterTarget = item.chapterId ? findChapterByReference(payload.library, item.chapterId) : { manga: null, chapter: null };
-  const targetManga = chapterTarget.manga || manga;
-  const targetChapter = chapterTarget.chapter || null;
-  if (!targetManga) return payload;
+  const manga = findMangaByReference(payload.library, item.mangaId)
+    || findMangaByReference(payload.vaultLibrary, item.mangaId);
+  const chapterTarget = item.chapterId ? findChapterByReference({ allMangas: manga ? [manga] : [] }, item.chapterId) : null;
+  const targetChapter = chapterTarget?.chapter || null;
+  if (!manga || (item.chapterId && !targetChapter)) return payload;
 
   updateState((state) => {
     const nextSource = normalizeQueueSource(item.source);
     const currentQueue = Array.isArray(state.readingQueue) ? state.readingQueue : [];
     const targetIndex = currentQueue.findIndex((entry) =>
-      String(entry?.mangaId || '') === targetManga.id
+      String(entry?.mangaId || '') === manga.id
       && String(entry?.chapterId || '') === String(targetChapter?.id || '')
     );
 
     const existing = targetIndex >= 0 ? currentQueue[targetIndex] : null;
     const sources = [...new Set([...(existing?.sources || []), nextSource].map(normalizeQueueSource))];
     const nextItem = {
-      mangaId: targetManga.id,
-      mangaContentId: targetManga.contentId,
+      id: existing?.id,
+      mangaId: manga.id,
+      mangaContentId: manga.contentId,
       chapterId: targetChapter?.id || null,
       chapterContentId: targetChapter?.contentId || null,
       sources,
@@ -5591,11 +5621,8 @@ ipcMain.handle('queue:remove', async (_event, item = {}) => {
   return buildInteractivePayload();
 });
 
-ipcMain.handle('queue:save', async (_event, items = []) => {
-  updateState((state) => {
-    state.readingQueue = Array.isArray(items) ? items : [];
-    return state;
-  });
+ipcMain.handle('queue:reorder', async (_event, ids) => {
+  reorderReadingQueue(ids);
   return buildInteractivePayload();
 });
 
@@ -6557,7 +6584,7 @@ ipcMain.handle('sources:addRepository', async (_event, input = {}) => {
 
 ipcMain.handle('sources:removeRepository', async (_event, repositoryId) => {
   try {
-    const result = removeSourceRepository(repositoryId);
+    const result = await removeSourceRepository(repositoryId);
     return {
       ok: true,
       ...result,

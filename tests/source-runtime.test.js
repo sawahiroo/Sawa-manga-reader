@@ -18,6 +18,7 @@ function loadSourceRuntime(baseDir) {
   fs.mkdirSync(cacheDir, { recursive: true });
 
   const runtimeExtensions = [];
+  const runtimeStores = [];
   const runtimeStatus = {
     kind: 'suwayomi',
     version: 'integrated-headless-v1',
@@ -70,12 +71,18 @@ function loadSourceRuntime(baseDir) {
         runtimeStatus.lastError = '';
         return { ...runtimeStatus, port: null };
       },
-      synchronizeRepositories: async () => ({
+      isExtensionStoreUrl: (url) => new URL(url).pathname.endsWith('.pb'),
+      synchronizeRepositories: async (urls) => ({
         runtime: {
           ...(await require.cache[suwayomiRuntimePath].exports.startRuntime())
         },
+        stores: runtimeStores.filter((store) => urls.includes(store.indexUrl)),
         extensions: runtimeExtensions
       }),
+      removeExtensionStore: async (url) => {
+        const index = runtimeStores.findIndex((store) => store.indexUrl === url);
+        if (index >= 0) runtimeStores.splice(index, 1);
+      },
       queryExtensions: async () => runtimeExtensions,
       getExtension: async (packageName) => runtimeExtensions.find((entry) => entry.pkgName === packageName) || null,
       installExtension: async (packageName) => {
@@ -103,7 +110,8 @@ function loadSourceRuntime(baseDir) {
   return {
     sourceRuntime: require('../electron/services/sourceRuntime.cjs'),
     userDataStoreDir,
-    runtimeExtensions
+    runtimeExtensions,
+    runtimeStores
   };
 }
 
@@ -118,6 +126,26 @@ afterEach(() => {
 });
 
 describe('source runtime state', () => {
+  it('uses the Suwayomi catalog for a trusted protobuf store and removes it on request', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-sources-'));
+    tempDirs.push(baseDir);
+    const { sourceRuntime, runtimeStores } = loadSourceRuntime(baseDir);
+    const indexUrl = 'https://sources.example/index.pb';
+    runtimeStores.push({ indexUrl, name: 'Test Store', extensions: { nodes: [
+      { pkgName: 'eu.kanade.tachiyomi.extension.en.example', name: 'Example', lang: 'en', versionName: '1.6' },
+      { pkgName: 'eu.kanade.tachiyomi.extension.en.obsolete', name: 'Obsolete', isObsolete: true }
+    ] } });
+    const { repository } = sourceRuntime.addRepository({ url: indexUrl, trusted: true });
+    const synced = await sourceRuntime.syncRepositories();
+    expect(synced.repositories.find((entry) => entry.id === repository.id)).toMatchObject({
+      status: 'ready', name: 'Test Store', catalogUrl: indexUrl,
+      catalog: [{ displayName: 'Example', runtimeKind: 'suwayomi', status: 'installable' }]
+    });
+    const removed = await sourceRuntime.removeRepository(repository.id);
+    expect(removed.repositories.some((entry) => entry.id === repository.id)).toBe(false);
+    expect(runtimeStores).toHaveLength(0);
+  });
+
   it('bootstraps the bundled repository once and installs the default extension', async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-sources-'));
     tempDirs.push(baseDir);
@@ -191,6 +219,7 @@ describe('source runtime state', () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-sources-'));
     tempDirs.push(baseDir);
     const { sourceRuntime } = loadSourceRuntime(baseDir);
+    const seriesPath = path.join(baseDir, 'bibliotheque', 'Serie Legacy');
 
     await sourceRuntime.startRuntime();
     const connectorId = sourceRuntime.listConnectors({ ui: { allowNsfwSources: false } })[0]?.id;
@@ -205,14 +234,14 @@ describe('source runtime state', () => {
       chapterId: 'chapitre-legacy-1',
       destinationCategoryId: 'cat-web',
       importedAt: '2026-04-22T08:30:00.000Z',
-      localPath: 'C:\\bibliotheque\\Serie Legacy\\Chapitre 01'
+      localPath: path.join(seriesPath, 'Chapitre 01')
     });
 
     sourceRuntime.reconcileSeriesLinksWithLibrary([
       {
         id: 'manga-legacy',
         contentId: 'content-legacy',
-        path: 'C:\\bibliotheque\\Serie Legacy',
+        path: seriesPath,
         displayTitle: 'Serie Legacy',
         categoryId: 'cat-web'
       }
@@ -221,14 +250,16 @@ describe('source runtime state', () => {
     const link = sourceRuntime.getSeriesLinkForManga({
       id: 'manga-legacy',
       contentId: 'content-legacy',
-      path: 'C:\\bibliotheque\\Serie Legacy'
+      path: seriesPath
     });
 
     expect(link).toBeTruthy();
     expect(link.connectorId).toBe(connectorId);
     expect(link.seriesId).toBe('serie-legacy');
     expect(link.importedChapterIds).toContain('chapitre-legacy-1');
-    expect(link.localSeriesPath).toBe('C:\\bibliotheque\\Serie Legacy');
+    expect(link.localSeriesPath).toBe(seriesPath);
+    const lowerCaseMatch = sourceRuntime.getSeriesLinkForManga({ path: seriesPath.toLowerCase() });
+    expect(lowerCaseMatch?.seriesId ?? null).toBe(process.platform === 'win32' ? 'serie-legacy' : null);
   });
 
   it('indexes import history once and does not rewrite unchanged links', async () => {
@@ -246,7 +277,7 @@ describe('source runtime state', () => {
       seriesId: `series-${index}`,
       chapterId: `chapter-${index}`,
       destinationCategoryId: 'cat-web',
-      localPath: `C:\\bibliotheque\\Serie ${index}\\Chapitre 01`
+      localPath: path.join(baseDir, 'bibliotheque', `Serie ${index}`, 'Chapitre 01')
     }));
     sourceRuntime.recordImportHistory(records);
     const mangas = records.map((record, index) => ({

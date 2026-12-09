@@ -145,9 +145,12 @@ function PdfCanvasAsset({
   previewQuality = 'balanced',
   rootMargin = DEFAULT_ROOT_MARGIN,
   assetIdentity,
+  onLoad,
   ...rest
 }) {
   const canvasRef = useRef(null);
+  const onLoadRef = useRef(onLoad);
+  onLoadRef.current = onLoad;
   const [shouldRender, setShouldRender] = useState(!lazy);
   const [failureState, dispatchFailure] = useReducer(
     mediaFailureReducer,
@@ -217,6 +220,8 @@ function PdfCanvasAsset({
       maxHeight: measuredDimensions?.height || maxHeight,
       pixelRatio: previewRequest.pixelRatio,
       signal: controller.signal
+    }).then(() => {
+      if (!cancelled) onLoadRef.current?.();
     }).catch((error) => {
       const isAbort = error?.name === 'AbortError' || error?.name === 'RenderingCancelledException';
       if (isAbort || cancelled) return;

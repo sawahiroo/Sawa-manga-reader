@@ -10,8 +10,7 @@ function normalizeShortcutToken(token) {
 }
 
 function splitShortcut(shortcut) {
-  return String(shortcut || '')
-    .split('+')
+  return (Array.isArray(shortcut) ? shortcut : String(shortcut || '').split('+'))
     .map(normalizeShortcutToken)
     .filter(Boolean);
 }
@@ -53,7 +52,7 @@ function hasPlainKey(event, key) {
 
 function matches(event, configured, fallback) {
   const shortcut = configured || fallback;
-  if (shortcut === '+') return hasPlainKey(event, '+');
+  if (shortcut === '+' || (Array.isArray(shortcut) && shortcut.length === 1 && shortcut[0] === '+')) return hasPlainKey(event, '+');
   return eventMatchesShortcut(event, shortcut);
 }
 

@@ -76,6 +76,19 @@
   -webkit-app-region: drag;
 }
 
+.kv-queue-toggle { position: relative; }
+.kv-queue-toggle[aria-expanded='true'] { color: var(--kv-accent); }
+.kv-queue-toggle:disabled { opacity: 0.45; cursor: default; }
+.kv-app .queue-drawer-layer {
+  --accent: var(--kv-accent);
+  --bg-elevated: var(--kv-surface);
+  --bg-elevated-2: var(--kv-surface-2);
+  --border: var(--kv-line);
+  --text: var(--kv-text);
+  --text-soft: var(--kv-muted);
+  --titlebar-height: 48px;
+}
+
 .kv-topbar-menu,
 .kv-topbar-action,
 .kv-tab-scroll,
@@ -1941,6 +1954,16 @@
 .kv-reader-secondary {
   width: min(420px, calc(100vw - 32px));
 }
+
+.kv-reader-help-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px 14px;
+  margin: 0;
+}
+
+.kv-reader-help-list dd { margin: 0; text-align: end; }
+.kv-reader-help-list kbd { color: #b7c6d8; }
 
 .kv-reader-settings-header {
   display: flex;

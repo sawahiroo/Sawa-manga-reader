@@ -10,7 +10,7 @@ function normalizeId(value) {
 
 function isPathInside(candidate, root) {
   const relative = path.relative(root, candidate);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return Boolean(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 function comparablePath(value) {
@@ -76,7 +76,7 @@ async function captureScannedMangaPath({
   categoryRoots = [],
   fsApi = fs.promises
 }) {
-  const rawPath = String(mangaPath || '').trim();
+  const rawPath = String(mangaPath || '');
   if (!rawPath || !path.isAbsolute(rawPath)) {
     throw new Error('Le chemin du manga est absent ou non absolu.');
   }
@@ -87,7 +87,7 @@ async function captureScannedMangaPath({
   }
 
   const resolvedRoots = [...new Set(categoryRoots
-    .map((root) => String(root || '').trim())
+    .map((root) => String(root || ''))
     .filter(Boolean)
     .map((root) => path.resolve(root)))];
   if (resolvedRoots.some((root) => root === resolvedPath)) {
@@ -148,7 +148,7 @@ function cloneObject(value) {
 function sanitizeDeletionTombstone(tombstone, fallbackMangaId = '', now = Date.now()) {
   if (!tombstone || typeof tombstone !== 'object' || Array.isArray(tombstone)) return null;
   const mangaId = normalizeId(tombstone.mangaId || fallbackMangaId);
-  const mangaPath = String(tombstone.path || '').trim();
+  const mangaPath = String(tombstone.path || '');
   const expiresAt = String(tombstone.expiresAt || '');
   if (!mangaId || !mangaPath || !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now) {
     return null;
@@ -351,21 +351,23 @@ async function bulkTrashMangas({
           categoryRoots,
           fsApi
         });
-        const finalValidation = await captureScannedMangaPath({
-          mangaPath: manga.path,
-          categoryRoots,
-          fsApi
-        });
-        if (
-          !samePath(initialValidation.canonicalRoot, finalValidation.canonicalRoot)
-          || !samePath(initialValidation.canonicalTarget, finalValidation.canonicalTarget)
-          || initialValidation.signature !== finalValidation.signature
-        ) {
-          throw new Error('Suppression refusee: le chemin a change ou a ete substitue apres validation.');
-        }
-        await trashItem(finalValidation.canonicalTarget);
+        const revalidate = async () => {
+          const current = await captureScannedMangaPath({ mangaPath: manga.path, categoryRoots, fsApi });
+          if (initialValidation.signature !== current.signature) {
+            throw new Error('Suppression refusee: le chemin a change ou a ete substitue apres validation.');
+          }
+        };
         const tombstone = createDeletionTombstone(state, manga, now);
-        results[index] = { mangaId, path: finalValidation.canonicalTarget, ok: true, tombstone };
+        await revalidate();
+        const { canonicalRoot, canonicalTarget } = initialValidation;
+        const recovery = await trashItem(canonicalTarget, { canonicalRoot, revalidate });
+        results[index] = {
+          mangaId,
+          path: canonicalTarget,
+          ok: true,
+          ...(recovery?.trashDirectory ? { trashDirectory: recovery.trashDirectory } : {}),
+          tombstone
+        };
       } catch (error) {
         results[index] = {
           mangaId,

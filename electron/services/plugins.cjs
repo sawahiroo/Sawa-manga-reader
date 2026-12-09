@@ -41,11 +41,21 @@ function readJsonSafe(filePath) {
 }
 
 function copyDirectoryRecursive(sourceDir, targetDir) {
-  fs.cpSync(sourceDir, targetDir, {
-    recursive: true,
-    force: false,
-    errorOnExist: true
-  });
+  fs.mkdirSync(targetDir);
+  // Built-in templates can live inside app.asar, which Electron's patched
+  // filesystem can read but Node's internal recursive copy cannot traverse.
+  for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
+    const sourcePath = path.join(sourceDir, entry.name);
+    const targetPath = path.join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirectoryRecursive(sourcePath, targetPath);
+    } else if (entry.isFile()) {
+      const { mode } = fs.statSync(sourcePath);
+      fs.writeFileSync(targetPath, fs.readFileSync(sourcePath), { flag: 'wx', mode });
+    } else {
+      throw new Error(`Entrée de plugin non prise en charge : ${entry.name}`);
+    }
+  }
 }
 
 function removeDirectorySafe(dirPath) {

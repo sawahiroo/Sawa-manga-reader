@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const {
   applyCategoryRelocation,
   createCategoryRelocationPlan,
+  isPathInside,
   preserveUnavailableLibraryEntries,
   rebasePath,
   undoCategoryRelocation
@@ -32,26 +33,34 @@ function makeLibraryCategory(root, mangaId, chapterId) {
 
 describe('v6 category relocation', () => {
   it('keeps the last valid cards and scan identities when a disk is disconnected', () => {
+    const root = path.join(os.tmpdir(), 'sawa-disconnected-drive', 'Mangas');
     const previous = {
-      categories: [{ id: 'external', name: 'Disque externe', path: 'N:\\Mangas', exists: true, mangas: [{ id: 'manga', contentId: 'content', isFavorite: true }] }],
+      categories: [{ id: 'external', name: 'Disque externe', path: root, exists: true, mangas: [{ id: 'manga', contentId: 'content', isFavorite: true }] }],
       allMangas: [{ id: 'manga', contentId: 'content', isFavorite: true }],
       recents: [{ mangaId: 'manga', chapterId: 'chapter' }]
     };
     const scanned = {
-      categories: [{ id: 'external', name: 'Disque externe', path: 'N:\\Mangas', exists: false, mangas: [] }],
+      categories: [{ id: 'external', name: 'Disque externe', path: root, exists: false, mangas: [] }],
       allMangas: [],
       favorites: [],
       recents: [],
       scanIndex: { entries: [] }
     };
     const preserved = preserveUnavailableLibraryEntries(scanned, previous, {
-      scanIndex: { entries: [{ path: 'N:\\Mangas\\Titre', legacyId: 'manga', contentId: 'content' }] }
+      scanIndex: { entries: [{ path: path.join(root, 'Titre'), legacyId: 'manga', contentId: 'content' }] }
     });
     expect(preserved.categories[0]).toMatchObject({ availability: 'missing', mangaCount: 1 });
     expect(preserved.allMangas[0]).toMatchObject({ id: 'manga', categoryUnavailable: true, readOnly: true });
     expect(preserved.favorites).toHaveLength(1);
     expect(preserved.recents).toHaveLength(1);
     expect(preserved.scanIndex.entries).toHaveLength(1);
+  });
+
+  it('distinguishes sibling paths with different case on Linux', () => {
+    const base = path.join(os.tmpdir(), 'sawa-case-check');
+    const root = path.join(base, 'Mangas');
+    expect(isPathInside(path.join(root, 'Titre'), root)).toBe(true);
+    expect(isPathInside(path.join(base, 'mangas', 'Titre'), root)).toBe(process.platform === 'win32');
   });
 
   it('migrates v5 categories and reader anchors without changing stable ids', () => {

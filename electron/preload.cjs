@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('mangaAPI', {
   applyRelocation: (planId) => invoke('library:applyRelocation', planId),
   undoRelocation: (relocationId) => invoke('library:undoRelocation', relocationId),
   trashManga: (mangaId) => invoke('library:trashManga', mangaId),
+  openCategoryTrash: (categoryId) => invoke('library:openCategoryTrash', categoryId),
   bulkTrashMangas: (mangaIds) => invoke('library:bulkTrashMangas', mangaIds),
   toggleCategoryHidden: (categoryId) => invoke('library:toggleCategoryHidden', categoryId),
   getChapterPages: (chapterPath) => invoke('library:getChapterPages', chapterPath),
@@ -113,7 +114,7 @@ contextBridge.exposeInMainWorld('mangaAPI', {
 
   upsertReadingQueueItem: (item) => invoke('queue:upsert', item),
   removeReadingQueueItem: (item) => invoke('queue:remove', item),
-  saveReadingQueue: (items) => invoke('queue:save', items),
+  reorderReadingQueue: (ids) => invoke('queue:reorder', ids),
 
   addAnnotation: (input) => invoke('annotations:add', input),
   deleteAnnotation: (mangaId, annotationId) => invoke('annotations:delete', mangaId, annotationId),

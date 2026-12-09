@@ -1,9 +1,9 @@
-import { memo, useMemo } from 'react';
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
-import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { memo, useEffect, useMemo, useRef } from 'react';
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { GripVertical } from 'lucide-react';
 import {
-  ChevronRightIcon,
   CloseIcon,
   ClockIcon,
   LayoutGridIcon,
@@ -16,7 +16,7 @@ function sourceLabel(source) {
   if (source === 'manual') return 'Manuel';
   if (source === 'quick-add') return 'Ajout rapide';
   if (source === 'end-of-chapter') return 'Fin de chapitre';
-  if (source === 'next-engine') return 'Suite detectee';
+  if (source === 'next-engine') return 'Suite détectée';
   return 'Lecture';
 }
 
@@ -36,17 +36,17 @@ function QueueItemCard({ item, onOpenItem, onRemoveItem, onTogglePinned }) {
       <button
         type="button"
         className="queue-item-drag-handle"
-        aria-label={`Reordonner ${item.title}`}
         {...attributes}
+        aria-label={`Réordonner ${item.title} — ${item.subtitle}`}
         {...listeners}
       >
-        <ChevronRightIcon size={14} />
+        <GripVertical size={16} />
       </button>
 
       <div className="queue-item-main">
         <button type="button" className="queue-item-open" onClick={() => onOpenItem(item)}>
           <span className="queue-item-kind">{item.chapterId ? <ScrollIcon size={13} /> : <LayoutGridIcon size={13} />}</span>
-          <span className="queue-item-copy">
+          <span className="queue-item-copy" title={`${item.title} — ${item.subtitle}`}>
             <strong>{item.title}</strong>
             <small>{item.subtitle}</small>
           </span>
@@ -68,7 +68,9 @@ function QueueItemCard({ item, onOpenItem, onRemoveItem, onTogglePinned }) {
           type="button"
           className={`queue-item-action ${item.pinned ? 'active' : ''}`}
           onClick={() => onTogglePinned(item)}
-          title={item.pinned ? 'Retirer l epingle' : 'Epingler'}
+          aria-label="Épingler"
+          aria-pressed={item.pinned}
+          title={item.pinned ? 'Désépingler' : 'Épingler'}
         >
           <PinIcon size={13} />
         </button>
@@ -93,44 +95,68 @@ function ReadingQueueDrawer({
   onReorderItems,
   blocked = false
 }) {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
   const orderedItemIds = useMemo(() => items.map((item) => item.key), [items]);
+  const closeButtonRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const previousFocus = document.activeElement;
+    closeButtonRef.current?.focus();
+    return () => {
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [open]);
 
   function handleDragEnd(event) {
     const { active, over } = event;
     if (!active?.id || !over?.id || active.id === over.id) return;
     const oldIndex = items.findIndex((item) => item.key === active.id);
     const newIndex = items.findIndex((item) => item.key === over.id);
-    if (oldIndex === -1 || newIndex === -1) return;
+    if (oldIndex === -1 || newIndex === -1 || items[oldIndex].pinned !== items[newIndex].pinned) return;
     onReorderItems?.(arrayMove(items, oldIndex, newIndex));
   }
 
+  function keepFocusInDrawer(event) {
+    if (event.key !== 'Tab') return;
+    const buttons = event.currentTarget.querySelectorAll('button:not(:disabled)');
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    const boundary = event.shiftKey ? first : last;
+    if (document.activeElement === boundary) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+
   return (
-    <div className={`queue-drawer-layer ${open ? 'open' : ''}`} aria-hidden={!open}>
-      <button type="button" className="queue-drawer-scrim" onClick={onClose} tabIndex={open ? 0 : -1} />
-      <aside className={`queue-drawer ${open ? 'open' : ''}`}>
+    <div className={`queue-drawer-layer ${open ? 'open' : ''}`} aria-hidden={!open} inert={open ? undefined : ''}>
+      <button type="button" className="queue-drawer-scrim" onClick={onClose} aria-label="Fermer la file d’attente" tabIndex={-1} />
+      <aside id="reading-queue" className={`queue-drawer ${open ? 'open' : ''}`} role="dialog" aria-modal={open || undefined} aria-labelledby="reading-queue-title" onKeyDown={keepFocusInDrawer}>
         <div className="queue-drawer-head">
           <div>
-            <span className="queue-drawer-kicker">Reading Queue</span>
-            <h3>A lire ensuite</h3>
-            <p>{items.length ? `${items.length} element${items.length > 1 ? 's' : ''} en attente.` : 'Ta file est vide pour le moment.'}</p>
+            <h3 id="reading-queue-title">File d’attente</h3>
+            {!blocked && items.length > 0 && <p>{items.length} élément{items.length > 1 ? 's' : ''} en attente</p>}
           </div>
-          <button type="button" className="ghost-button" onClick={onClose}>Fermer</button>
+          <button type="button" className="ghost-button queue-drawer-close" ref={closeButtonRef} onClick={onClose} aria-label="Fermer"><CloseIcon size={16} /></button>
         </div>
 
         {blocked ? (
           <div className="queue-drawer-empty">
-            <strong>Session neutralisee</strong>
-            <span>La queue reste masquee tant que le coffre n est pas deverrouille.</span>
+            <strong>Session neutralisée</strong>
+            <span>Déverrouille le Coffre pour retrouver ta file d’attente.</span>
           </div>
         ) : items.length === 0 ? (
           <div className="queue-drawer-empty">
-            <strong>Rien dans la queue</strong>
-            <span>Ajoute un manga, un chapitre ou la suite detectee depuis les menus rapides.</span>
+            <strong>Rien à lire pour le moment</strong>
+            <span>Ajoute un manga ou un chapitre depuis son menu.</span>
           </div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-            <SortableContext items={orderedItemIds} strategy={rectSortingStrategy}>
+            <SortableContext items={orderedItemIds} strategy={verticalListSortingStrategy}>
               <div className="queue-drawer-list">
                 {items.map((item) => (
                   <QueueItemCard

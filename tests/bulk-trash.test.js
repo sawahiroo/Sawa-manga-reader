@@ -3,6 +3,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import service from '../electron/services/bulkTrash.cjs';
+import localTrash from '../electron/services/localTrash.cjs';
+import scanner from '../electron/services/libraryScanner.cjs';
 
 const roots = [];
 afterEach(() => {
@@ -67,6 +69,47 @@ describe('secure bulk trash', () => {
 
     expect(result.failed[0].error).toMatch(/jonction|symbolique|reanalyse/i);
     expect(trashItem).not.toHaveBeenCalled();
+  });
+
+  it('moves a series starting with two dots into same-category recovery and excludes it from scans', async () => {
+    const { root } = fixture();
+    const mangaPath = path.join(root, '..manga');
+    fs.mkdirSync(mangaPath);
+    fs.writeFileSync(path.join(mangaPath, 'scan.txt'), 'original content');
+    const result = await service.bulkTrashMangas({
+      mangas: [{ id: 'manga', path: mangaPath }],
+      requestedIds: ['manga'],
+      categoryRoots: [root],
+      trashItem: localTrash.moveToLocalTrash
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fs.existsSync(mangaPath)).toBe(false);
+    const trash = result.succeeded[0].trashDirectory;
+    const entry = path.join(trash, fs.readdirSync(trash)[0]);
+    expect(path.dirname(trash)).toBe(fs.realpathSync(root));
+    expect(fs.readFileSync(path.join(entry, 'Contenu', '..manga', 'scan.txt'), 'utf8')).toBe('original content');
+    expect(JSON.parse(fs.readFileSync(path.join(entry, 'Restauration.json'), 'utf8')).emplacementRelatif).toBe('..manga');
+    const scan = scanner.scanLibrary({ categories: [{ id: 'cat', path: root }] });
+    expect(scan.categories[0].mangaCount).toBe(3);
+  });
+
+  it('retains the original when the recovery directory is redirected', async () => {
+    const { root, mangas } = fixture();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-trash-outside-'));
+    roots.push(outside);
+    fs.symlinkSync(outside, path.join(root, localTrash.TRASH_DIRECTORY), 'junction');
+
+    const result = await service.bulkTrashMangas({
+      mangas,
+      requestedIds: ['a'],
+      categoryRoots: [root],
+      trashItem: localTrash.moveToLocalTrash
+    });
+
+    expect(result.failed[0].error).toMatch(/redirigé/);
+    expect(fs.existsSync(mangas[0].path)).toBe(true);
+    expect(fs.readdirSync(outside)).toEqual([]);
   });
 
   it('limits trash concurrency to two and retains partial failures', async () => {
