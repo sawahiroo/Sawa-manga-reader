@@ -81,6 +81,7 @@ const KavitaCoverCard = memo(function KavitaCoverCard({
       }}
       onContextMenu={(event) => onContextMenu?.(event, { type: 'manga', manga })}
       data-manga-id={manga.id}
+      data-manga-tab-hover={manga.id}
     >
       <div className="kv-cover-media">
         {manga.coverSrc || manga.coverMediaType === 'pdf' ? (

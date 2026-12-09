@@ -4,10 +4,14 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dn
 import { CSS } from '@dnd-kit/utilities';
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { reorderTabsPreservingPins } from './tabInteractions.js';
+import { useClippedTabs } from '../../utils/useClippedTabs.js';
+
+const noHoveredTabs = new Set();
 
 function SortableKavitaTab({
   tab,
   active,
+  highlighted,
   tabCount,
   onSelectTab,
   onCloseTab,
@@ -27,6 +31,8 @@ function SortableKavitaTab({
       ref={setNodeRef}
       type="button"
       data-kv-tab-id={tab.id}
+      data-tab-id={tab.id}
+      data-manga-tab-match={highlighted || undefined}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={`kv-tab ${active ? 'is-active' : ''} ${tab.pinned ? 'is-pinned' : ''} ${isDragging ? 'is-dragging' : ''}`}
       onClick={() => onSelectTab?.(tab.id)}
@@ -65,6 +71,7 @@ function SortableKavitaTab({
 
 function KavitaTabsBar({
   tabs = [],
+  hoveredTabIds = noHoveredTabs,
   activeTabId,
   onSelectTab,
   onCloseTab,
@@ -74,6 +81,7 @@ function KavitaTabsBar({
   compact = false
 }) {
   const trackRef = useRef(null);
+  const { before, after } = useClippedTabs(trackRef, tabs, Boolean(hoveredTabIds.size));
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   useEffect(() => {
@@ -101,18 +109,19 @@ function KavitaTabsBar({
 
   return (
     <div className={`kv-tabsbar ${compact ? 'is-reader-tabs' : ''}`}>
-      <button type="button" className="kv-tab-scroll" title="Onglets precedents" onClick={() => scrollByPage(-1)}>
+      <button type="button" className="kv-tab-scroll" title="Onglets precedents" data-manga-tab-match={before.some((id) => hoveredTabIds.has(id)) || undefined} onClick={() => scrollByPage(-1)}>
         <ChevronLeft size={15} />
       </button>
       <div ref={trackRef} className="kv-tabs-scroll" onWheel={handleWheel}>
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={tabs.map((tab) => tab.id)} strategy={horizontalListSortingStrategy}>
-            <div className="kv-tabs-sortable">
+            <div className="kv-tabs-sortable" data-tab-list>
               {tabs.map((tab) => (
                 <SortableKavitaTab
                   key={tab.id}
                   tab={tab}
                   active={activeTabId === tab.id}
+                  highlighted={hoveredTabIds.has(tab.id)}
                   tabCount={tabs.length}
                   onSelectTab={onSelectTab}
                   onCloseTab={onCloseTab}
@@ -126,7 +135,7 @@ function KavitaTabsBar({
       <button type="button" className="kv-tab-scroll" title="Nouvel onglet" onClick={onNewTab}>
         <Plus size={15} />
       </button>
-      <button type="button" className="kv-tab-scroll" title="Onglets suivants" onClick={() => scrollByPage(1)}>
+      <button type="button" className="kv-tab-scroll" title="Onglets suivants" data-manga-tab-match={after.some((id) => hoveredTabIds.has(id)) || undefined} onClick={() => scrollByPage(1)}>
         <ChevronRight size={15} />
       </button>
     </div>

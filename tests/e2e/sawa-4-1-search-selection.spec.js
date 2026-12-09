@@ -88,6 +88,7 @@ test('Sawa selectionne vraiment les cartes privees dans un Coffre virtualise', a
   try {
     running = await launchSawa(profile);
     const { page } = running;
+    await page.setViewportSize({ width: 1160, height: 720 });
     await page.locator('.sawa-sidebar-nav-menu .ps-menu-button').filter({ hasText: /Coffre/i }).click();
     const vault = page.locator('.vault-view');
     await expect(vault).toBeVisible();
@@ -161,9 +162,10 @@ for (const interfaceMode of ['sawa', 'kavita']) {
 
       await toolbar.getByRole('button', { name: 'Favori', exact: true }).click();
       await expect(toolbar).toBeVisible();
-      await expect(toolbar.getByRole('button', { name: /Annuler favoris/ })).toBeVisible();
-      await toolbar.getByRole('button', { name: /Annuler favoris/ }).click();
-      await page.keyboard.press('Escape');
+      const undo = toolbar.getByRole('button', { name: /Annuler favoris/ });
+      await undo.click();
+      await expect(undo).toHaveCount(0);
+      await toolbar.getByRole('button', { name: /Quitter/ }).press('Escape');
       await expect(toolbar).toHaveCount(0);
     } finally {
       await running?.application?.close().catch(() => {});

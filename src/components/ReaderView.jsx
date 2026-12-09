@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { buildDoubleSpreadRanges, buildMangaJPSpreadRanges } from '../utils/reader.js';
+import { buildDoubleSpreadRanges, buildMangaJPSpreadRanges, findClosestWebtoonAnchor } from '../utils/reader.js';
+import { isWebtoonAtEnd, useContinuousReading } from '../utils/useContinuousReading.js';
 import {
   createPanelFromDrag,
   getPagePanels,
@@ -137,6 +138,7 @@ function ReaderView({
   preferredFitMode,
   preferredZoom = 1,
   autoHideUI = false,
+  autoNextChapter = false,
   controlsHideMs = AUTO_HIDE_DELAY,
   visualVariant = 'classic',
   onExit,
@@ -507,6 +509,7 @@ function ReaderView({
       });
       setCurrentPageIndex(requestedPage);
       webtoonRestoreRef.current = { phase: 'restored', userInteracted: false };
+      setWebtoonScrollState((previous) => ({ ...previous, atEnd: isWebtoonAtEnd(container) }));
       return true;
     };
 
@@ -1010,34 +1013,22 @@ function ReaderView({
     const container = webtoonContainerRef.current;
     if (!container) return undefined;
 
-    // Webtoon scroll fires dozens of times per second. The measurement below is expensive:
-    // querySelectorAll + getBoundingClientRect for every image page. Coalesce into one
-    // computation per animation frame so long webtoons stay smooth.
+    // Keep progress updates to one anchor calculation per animation frame.
     let rafId = null;
     const measure = () => {
       rafId = null;
       // The DOM starts at scrollTop 0 even when a saved location exists. Do not
       // publish that transient value while the one-shot restoration is pending.
       if (webtoonRestoreRef.current.phase === 'pending' || webtoonRestoreRef.current.phase === 'measured') return;
-      const images = container.querySelectorAll('[data-page-index]');
-      let bestIndex = 0;
-      let bestDistance = Number.POSITIVE_INFINITY;
-      for (let index = 0; index < images.length; index += 1) {
-        const element = images[index];
-        const rect = element.getBoundingClientRect();
-        const distance = Math.abs(rect.top - 120);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          bestIndex = Number(element.dataset.pageIndex || 0);
-        }
-      }
+      const anchorElement = findClosestWebtoonAnchor(container.querySelectorAll('[data-page-index]'), 120);
+      const bestIndex = Number(anchorElement?.dataset.pageIndex || 0);
       const maxScrollable = Math.max(0, container.scrollHeight - container.clientHeight);
       const currentTop = container.scrollTop || 0;
-      const anchorElement = container.querySelector(`[data-page-index="${bestIndex}"]`);
       setCurrentPageIndex(bestIndex);
       setWebtoonScrollState({
         top: currentTop,
         ratio: maxScrollable > 0 ? currentTop / maxScrollable : 0,
+        atEnd: isWebtoonAtEnd(container),
         anchorPageIndex: bestIndex,
         intraPageOffset: Math.max(0, currentTop - Number(anchorElement?.offsetTop || 0))
       });
@@ -1142,8 +1133,33 @@ function ReaderView({
   const currentMangaJPSpread = mangaJPSpreads[currentMangaJPSpreadIndex] || { start: 0, end: 0, isRTL: false };
   const zoomPercent = `${Math.round(zoom * 100)}%`;
 
-  const isAtEndOfChapter = currentPageIndex >= safePages.length - 1;
-  const showEndPanel = isAtEndOfChapter && nextChapter;
+  const lastPageIndex = safePages.length - 1;
+  const spreadEnd = mode === 'double' ? currentSpread.end : currentMangaJPSpread.end;
+  const lastPageVisible = mode === 'double' || mode === 'manga-jp'
+    ? spreadEnd === lastPageIndex
+    : currentPageIndex === lastPageIndex;
+  const isAtEndOfChapter = mode === 'webtoon' ? webtoonScrollState.atEnd : lastPageVisible;
+  const verifyEnd = useCallback(() => mode !== 'webtoon' || isWebtoonAtEnd(webtoonContainerRef.current), [mode, webtoonScrollState.top]);
+  const onLastPageReady = useContinuousReading({
+    enabled: autoNextChapter,
+    nextChapterId: nextChapter?.id,
+    lastPage: safePages[lastPageIndex],
+    atEnd: isAtEndOfChapter && !guidedEditMode && (!guidedMode || guidedSelectionIndex >= currentGuidedPanels.length - 1),
+    verifyEnd,
+    onAdvance: (chapterId) => {
+      if (latestProgressRef.current) {
+        onUpdateProgressRef.current?.({
+          ...latestProgressRef.current,
+          pageIndex: lastPageIndex,
+          furthestPageIndex: lastPageIndex,
+          anchorPageIndex: lastPageIndex
+        }, { immediate: true });
+        latestProgressRef.current = null;
+      }
+      onOpenChapter?.(chapterId, 'restart');
+    }
+  });
+  const showEndPanel = !autoNextChapter && isAtEndOfChapter && nextChapter;
 
   if (!safePages.length) {
     return (
@@ -1620,6 +1636,7 @@ function ReaderView({
                 className="reader-page thumb-media"
                 src={safePages[currentPageIndex]?.src}
                 alt={`Page ${currentPageIndex + 1}`}
+                onLoad={currentPageIndex === lastPageIndex ? onLastPageReady : undefined}
                 style={buildVisualMediaStyle(getSinglePageStyle())}
                 mediaType={safePages[currentPageIndex]?.sourceType || 'image'}
                 filePath={safePages[currentPageIndex]?.path}
@@ -1691,6 +1708,7 @@ function ReaderView({
               className="reader-page reader-page-double thumb-media"
               src={safePages[currentSpread.start]?.src}
               alt={`Page ${currentSpread.start + 1}`}
+              onLoad={currentSpread.start === lastPageIndex ? onLastPageReady : undefined}
               style={buildVisualMediaStyle(getSpreadPageStyle())}
               mediaType={safePages[currentSpread.start]?.sourceType || 'image'}
               filePath={safePages[currentSpread.start]?.path}
@@ -1705,6 +1723,7 @@ function ReaderView({
                 className="reader-page reader-page-double thumb-media"
                 src={safePages[currentSpread.end]?.src}
                 alt={`Page ${currentSpread.end + 1}`}
+                onLoad={currentSpread.end === lastPageIndex ? onLastPageReady : undefined}
                 style={buildVisualMediaStyle(getSpreadPageStyle())}
                 mediaType={safePages[currentSpread.end]?.sourceType || 'image'}
                 filePath={safePages[currentSpread.end]?.path}
@@ -1730,6 +1749,7 @@ function ReaderView({
                   className="reader-page reader-page-double thumb-media"
                   src={safePages[currentMangaJPSpread.start]?.src}
                   alt={`Page ${currentMangaJPSpread.start + 1}`}
+                  onLoad={currentMangaJPSpread.start === lastPageIndex ? onLastPageReady : undefined}
                   style={buildVisualMediaStyle(getSpreadPageStyle())}
                   mediaType={safePages[currentMangaJPSpread.start]?.sourceType || 'image'}
                   filePath={safePages[currentMangaJPSpread.start]?.path}
@@ -1743,6 +1763,7 @@ function ReaderView({
                   className="reader-page reader-page-double thumb-media"
                   src={safePages[currentMangaJPSpread.end]?.src}
                   alt={`Page ${currentMangaJPSpread.end + 1}`}
+                  onLoad={currentMangaJPSpread.end === lastPageIndex ? onLastPageReady : undefined}
                   style={buildVisualMediaStyle(getSpreadPageStyle())}
                   mediaType={safePages[currentMangaJPSpread.end]?.sourceType || 'image'}
                   filePath={safePages[currentMangaJPSpread.end]?.path}
@@ -1758,6 +1779,7 @@ function ReaderView({
                 className="reader-page reader-page-double thumb-media"
                 src={safePages[currentMangaJPSpread.start]?.src}
                 alt={`Page ${currentMangaJPSpread.start + 1}`}
+                onLoad={currentMangaJPSpread.start === lastPageIndex ? onLastPageReady : undefined}
                 style={buildVisualMediaStyle(getSpreadPageStyle())}
                 mediaType={safePages[currentMangaJPSpread.start]?.sourceType || 'image'}
                 filePath={safePages[currentMangaJPSpread.start]?.path}
@@ -1781,6 +1803,7 @@ function ReaderView({
               className="webtoon-page thumb-media"
               src={page.src}
               alt={`Page ${page.index + 1}`}
+              onLoad={page.index === lastPageIndex ? onLastPageReady : undefined}
               loading="lazy"
               style={buildVisualMediaStyle(getWebtoonPageStyle())}
               mediaType={page.sourceType || 'image'}

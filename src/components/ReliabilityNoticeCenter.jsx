@@ -15,7 +15,7 @@ export default function ReliabilityNoticeCenter({ issues = [], onRetry, onDismis
         </div>
       ) : null}
       {visibleIssues.map((issue) => (
-        <div className="reliability-notice is-error" key={issue.id}>
+        <div className={`reliability-notice ${issue.kind === 'success' ? '' : 'is-error'}`} key={issue.id}>
           <strong>{issue.title || 'Modification non enregistree'}</strong>
           <span>{issue.message}</span>
           <details>
@@ -23,7 +23,7 @@ export default function ReliabilityNoticeCenter({ issues = [], onRetry, onDismis
             <small>{issue.details || 'Aucun detail supplementaire.'}</small>
           </details>
           <div>
-            <button type="button" onClick={() => onRetry?.(issue.id)}>Reessayer</button>
+            {issue.retry ? <button type="button" onClick={() => onRetry?.(issue.id)}>{issue.actionLabel || 'Réessayer'}</button> : null}
             <button type="button" onClick={() => onDismiss?.(issue.id)}>Fermer</button>
           </div>
         </div>

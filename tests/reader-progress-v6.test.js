@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeReaderProgress, resolveReaderEntry } from '../src/utils/readerProgress.js';
+import { findClosestWebtoonAnchor } from '../src/utils/reader.js';
 
 function chapter(pageIndex, pageCount = 100, overrides = {}) {
   return {
@@ -43,4 +44,13 @@ describe('reader progress v6', () => {
       furthestPageIndex: 80
     });
   });
+});
+
+it('chooses the nearest webtoon page with the same tie order as a linear scan', () => {
+  const pages = [-180, -80, 20, 20, 220, 420].map((top) => ({ getBoundingClientRect: () => ({ top }) }));
+  expect(findClosestWebtoonAnchor([], 120)).toBeNull();
+  expect(findClosestWebtoonAnchor(pages, -300)).toBe(pages[0]);
+  expect(findClosestWebtoonAnchor(pages, 120)).toBe(pages[2]);
+  expect(findClosestWebtoonAnchor(pages, 121)).toBe(pages[4]);
+  expect(findClosestWebtoonAnchor(pages, 1000)).toBe(pages[5]);
 });

@@ -50,7 +50,10 @@ describe('Electron scan jobs', () => {
     expect(mainSource).not.toMatch(/scanLibrary\(loadState\(\)\)/);
     expect(mainSource.match(/buildStatePayload\(\)/g) || []).toHaveLength(0);
     expect(mainSource).toMatch(/ipcMain\.handle\('library:addCategories'[\s\S]{0,1200}await buildPayloadAfterStructuralScan/);
-    expect(mainSource).toMatch(/ipcMain\.handle\('library:trashManga'[\s\S]{0,2400}buildPayloadAfterStructuralScan/);
+    const trashHandler = mainSource.match(/ipcMain\.handle\('library:trashManga'[\s\S]*?\n}\);/)?.[0] || '';
+    const trashOperation = mainSource.match(/async function performTrashScannedMangas[\s\S]*?\n}\r?\n\r?\nfunction/)?.[0] || '';
+    expect(trashHandler).toContain('await performTrashScannedMangas');
+    expect(trashOperation).toContain('await buildPayloadAfterStructuralScan');
     expect(mainSource).toMatch(/ipcMain\.handle\('maintenance:rebuildDerivedData'[\s\S]{0,900}buildInteractivePayloadAsync/);
   });
 

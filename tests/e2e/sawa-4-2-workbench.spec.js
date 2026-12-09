@@ -17,12 +17,26 @@ test('Sawa ouvre et virtualise un Atelier de 500 oeuvres', async ({}, testInfo) 
   try {
     running = await launchSawa(profile);
     const { page } = running;
-    const startedAt = Date.now();
-    await page.locator('.sawa-sidebar-nav-menu .ps-menu-button').filter({ hasText: /Atelier/i }).click();
+    const navigation = page.locator('.sawa-sidebar-nav-menu .ps-menu-button').filter({ hasText: /Atelier/i });
+    await navigation.evaluate((button) => {
+      button.addEventListener('click', () => {
+        performance.mark('workbench-navigation');
+        const observer = new MutationObserver(() => {
+          if (!document.querySelector('.workbench-virtual-list')) return;
+          observer.disconnect();
+          requestAnimationFrame(() => performance.measure('workbench-render', 'workbench-navigation'));
+        });
+        observer.observe(document.querySelector('.content-shell'), { childList: true, subtree: true });
+      }, { capture: true, once: true });
+    });
+    await navigation.click();
     const workbench = page.locator('.workbench-v2');
     await expect(workbench).toBeVisible();
     await expect(workbench.getByRole('heading', { name: /500 .*uvres/i })).toBeVisible();
-    expect(Date.now() - startedAt).toBeLessThan(1000);
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByName('workbench-render').length)).toBe(1);
+    const renderMs = await page.evaluate(() => performance.getEntriesByName('workbench-render')[0].duration);
+    console.log(`SAWA_WORKBENCH_RENDER_MS=${Math.round(renderMs)}`);
+    expect(renderMs).toBeLessThan(1000);
 
     const rows = workbench.locator('.workbench-table-row');
     await expect(rows.first()).toBeVisible();

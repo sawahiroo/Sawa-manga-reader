@@ -9,7 +9,8 @@ function markerPath(userDataPath) {
 
 function normalizeComparablePath(value) {
   try {
-    return path.resolve(String(value || '')).replace(/[\\/]+$/, '').toLowerCase();
+    const resolved = path.resolve(String(value || ''));
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   } catch (_err) {
     return '';
   }

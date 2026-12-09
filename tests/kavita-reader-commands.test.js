@@ -51,6 +51,13 @@ describe('Kavita reader command resolver', () => {
     expect(resolveReaderCommand(keyEvent('+'), { shortcuts, mode: 'single' })).toEqual({ type: 'zoom-in' });
   });
 
+  it('accepts key combinations persisted by the settings panel', () => {
+    expect(resolveReaderCommand(keyEvent('ArrowRight', { ctrlKey: true }), {
+      shortcuts: { nextChapter: ['Ctrl', 'ArrowRight'] },
+      mode: 'single'
+    })).toEqual({ type: 'next-chapter' });
+  });
+
   it('ignores reader navigation from editable controls', () => {
     const target = { tagName: 'INPUT', isContentEditable: false };
     expect(resolveReaderCommand(keyEvent('ArrowDown', { target }), { shortcuts, mode: 'single' })).toBeNull();

@@ -14,11 +14,11 @@ const PRODUCT_FILES = [
   'build/LICENSE.txt'
 ];
 
-describe('Sawa 5.0.1 release version', () => {
-  it('keeps application and installer product surfaces on 5.0.1', () => {
+describe('Sawa 5.0.2 release version', () => {
+  it('keeps application and installer product surfaces on 5.0.2', () => {
     for (const file of PRODUCT_FILES) {
       const content = fs.readFileSync(file, 'utf8');
-      expect(content, file).toContain('5.0.1');
+      expect(content, file).toContain('5.0.2');
       expect(content, file).not.toContain('4.0.0');
       expect(content, file).not.toContain('4.1.0');
     }

@@ -10,6 +10,7 @@ import {
   Folder,
   Heart,
   Home,
+  Layers,
   Library,
   Lock,
   Menu,
@@ -109,6 +110,7 @@ function KavitaSettingsPanel({ ui, onChange, onRequestInterfaceMode, onClose }) 
           <h3>Comportement</h3>
           <label className="kv-settings-toggle"><span>Apercu avant lecture</span><input type="checkbox" checked={Boolean(ui.showPagePreviewBeforeReading)} onChange={(event) => onChange({ showPagePreviewBeforeReading: event.target.checked })} /></label>
           <label className="kv-settings-toggle"><span>Masquage auto du lecteur</span><input type="checkbox" checked={Boolean(ui.autoHideReaderUI)} onChange={(event) => onChange({ autoHideReaderUI: event.target.checked })} /></label>
+          <label className="kv-settings-toggle"><span>Lecture continue</span><input type="checkbox" checked={Boolean(ui.autoNextChapter)} onChange={(event) => onChange({ autoNextChapter: event.target.checked })} /></label>
         </section>
         <section>
           <h3>Aperçus</h3>
@@ -133,7 +135,7 @@ function KavitaSettingsPanel({ ui, onChange, onRequestInterfaceMode, onClose }) 
   );
 }
 
-function KavitaShell({ model }) {
+function KavitaShell({ model, children }) {
   const {
     ui,
     activeView,
@@ -165,6 +167,7 @@ function KavitaShell({ model }) {
     initialScrollTop,
     onScrollPositionChange,
     tabs,
+    hoveredTabIds,
     activeTabId,
     workspaces = [],
     activeWorkspaceId,
@@ -176,10 +179,14 @@ function KavitaShell({ model }) {
     searchStatus = null,
     searchFilterOptions = {},
     settingsOpen,
+    queueCount,
+    queueOpen,
+    queueDisabled,
     selectionMode,
     selectedIds,
     selectionHiddenCount = 0,
     bulkTrashJobStatus = null,
+    sourcesView,
     actions
   } = model;
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -204,6 +211,7 @@ function KavitaShell({ model }) {
     onSetPrivateFlag,
     onResetMangaProgress,
     onTrashManga,
+    onOpenCategoryTrash,
     onOpenChapter,
     onOpenChapterInNewTab,
     onOpenChapterIncognito,
@@ -237,6 +245,7 @@ function KavitaShell({ model }) {
     onSetPrivateFlag,
     onResetMangaProgress,
     onTrashManga,
+    onOpenCategoryTrash,
     onOpenChapter,
     onOpenChapterInNewTab,
     onOpenChapterIncognito,
@@ -301,6 +310,7 @@ function KavitaShell({ model }) {
     return (
       <>
         <KavitaReaderShell
+          key={`${activeTabId}:${currentChapter.id}:${activeView.readerIntent?.token || 'restored'}`}
           manga={currentManga}
           chapter={currentChapter}
           chapters={currentManga.chapters || []}
@@ -309,6 +319,7 @@ function KavitaShell({ model }) {
           activeTabId={activeTabId}
           initialPageIndex={activeView.pageIndex}
           autoHideUI={ui.autoHideReaderUI}
+          autoNextChapter={Boolean(ui.autoNextChapter)}
           readerSettings={ui.kavitaReaderSettings || {}}
           shortcuts={ui.keyboardShortcuts || {}}
           overlayPinned={Boolean(contextMenu)}
@@ -335,6 +346,7 @@ function KavitaShell({ model }) {
           onError={setActionError}
         />
         {actionError ? <div className="kv-action-error" role="alert">{actionError}</div> : null}
+        {children}
       </>
     );
   }
@@ -366,6 +378,19 @@ function KavitaShell({ model }) {
           <CircleGauge size={17} />
           <span>{syncStatus?.running ? 'Travail en cours' : 'A jour'}</span>
         </div>
+        <button
+          type="button"
+          className="kv-topbar-action kv-queue-toggle"
+          onClick={actions.onToggleQueue}
+          disabled={queueDisabled}
+          title="File d’attente"
+          aria-label="File d’attente"
+          aria-expanded={queueOpen}
+          aria-controls="reading-queue"
+        >
+          <Layers size={19} />
+          {queueCount > 0 ? <span className="tabsbar-queue-badge" aria-hidden="true">{queueCount > 99 ? '99+' : queueCount}</span> : null}
+        </button>
         <button type="button" className="kv-topbar-action" onClick={() => actions.onSettingsOpenChange(true)} title="Parametres"><Settings size={19} /></button>
         <div className="kv-window-actions">
           <button type="button" onClick={() => window.mangaAPI.minimizeWindow()} title="Minimiser"><Minus size={17} /></button>
@@ -435,6 +460,7 @@ function KavitaShell({ model }) {
 
       <KavitaTabsBar
         tabs={tabs}
+        hoveredTabIds={hoveredTabIds}
         activeTabId={activeTabId}
         onSelectTab={actions.onSelectTab}
         onCloseTab={actions.onCloseTab}
@@ -516,7 +542,8 @@ function KavitaShell({ model }) {
           />
         ) : null}
 
-        {activeView.screen === 'library' && !['library', 'favorites', 'recents', 'vault'].includes(activeScreen) ? (
+        {sourcesView}
+        {activeView.screen === 'library' && !['library', 'favorites', 'recents', 'vault'].includes(activeScreen) && !sourcesView ? (
           <KavitaToolsView
             screen={activeScreen}
             library={library}
@@ -626,6 +653,7 @@ function KavitaShell({ model }) {
           <button type="button" onClick={() => setActionError('')} title="Fermer"><X size={15} /></button>
         </div>
       ) : null}
+      {children}
     </div>
   );
 }

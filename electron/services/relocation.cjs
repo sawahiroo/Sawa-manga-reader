@@ -3,13 +3,15 @@ const path = require('path');
 const { remapPersistedReferences } = require('./identityWorks.cjs');
 
 function normalizePath(value) {
-  return path.resolve(String(value || '')).replace(/[\\/]+$/, '').toLowerCase();
+  const resolved = path.resolve(String(value || ''));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 function isPathInside(candidate, root) {
   const resolvedCandidate = normalizePath(candidate);
   const resolvedRoot = normalizePath(root);
-  return resolvedCandidate === resolvedRoot || resolvedCandidate.startsWith(`${resolvedRoot}${path.sep}`);
+  const prefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : `${resolvedRoot}${path.sep}`;
+  return resolvedCandidate === resolvedRoot || resolvedCandidate.startsWith(prefix);
 }
 
 function rebasePath(value, fromRoot, toRoot) {

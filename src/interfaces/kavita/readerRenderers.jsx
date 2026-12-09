@@ -1,13 +1,15 @@
 import { memo, useCallback, useEffect, useRef } from 'react';
 import MediaAsset from '../../components/MediaAsset.jsx';
+import { isWebtoonAtEnd } from '../../utils/useContinuousReading.js';
 import { measureVisibleWebtoonPage } from './webtoonMeasurement.js';
 
-function PageAsset({ page, index, className = '', style, lazy = false }) {
+function PageAsset({ page, index, className = '', style, lazy = false, onLoad }) {
   if (!page) return <div className={`kv-reader-missing-page ${className}`}>Page indisponible</div>;
   return (
     <MediaAsset
       src={page.src}
       alt={`Page ${index + 1}`}
+      onLoad={onLoad}
       className={className}
       style={style}
       mediaType={page.sourceType || 'image'}
@@ -21,11 +23,11 @@ function PageAsset({ page, index, className = '', style, lazy = false }) {
   );
 }
 
-export const SinglePageRenderer = memo(function SinglePageRenderer({ pages, pageIndex, fitMode, imageStyle }) {
-  return <div className={`kv-reader-single is-${fitMode}`}><PageAsset page={pages[pageIndex]} index={pageIndex} className="kv-reader-page" style={imageStyle} /></div>;
+export const SinglePageRenderer = memo(function SinglePageRenderer({ pages, pageIndex, fitMode, imageStyle, onLastPageReady }) {
+  return <div className={`kv-reader-single is-${fitMode}`}><PageAsset page={pages[pageIndex]} index={pageIndex} className="kv-reader-page" style={imageStyle} onLoad={pageIndex === pages.length - 1 ? onLastPageReady : undefined} /></div>;
 });
 
-export const DoublePageRenderer = memo(function DoublePageRenderer({ pages, pageIndex, fitMode, rtl = false, pageOffset = false, emulateBook = false, imageStyle }) {
+export const DoublePageRenderer = memo(function DoublePageRenderer({ pages, pageIndex, fitMode, rtl = false, pageOffset = false, emulateBook = false, imageStyle, onLastPageReady }) {
   const offset = pageOffset ? 1 : 0;
   const firstIndex = Math.max(0, pageIndex + offset);
   const secondIndex = firstIndex + 1;
@@ -37,26 +39,26 @@ export const DoublePageRenderer = memo(function DoublePageRenderer({ pages, page
 
   return (
     <div className={`kv-reader-double is-${fitMode} ${rtl ? 'is-rtl' : ''} ${emulateBook ? 'is-book' : ''}`}>
-      {entries.map((entry) => <PageAsset key={entry.page.id || entry.index} page={entry.page} index={entry.index} className="kv-reader-page" style={imageStyle} />)}
+      {entries.map((entry) => <PageAsset key={entry.page.id || entry.index} page={entry.page} index={entry.index} className="kv-reader-page" style={imageStyle} onLoad={entry.index === pages.length - 1 ? onLastPageReady : undefined} />)}
     </div>
   );
 });
 
-export const SplitPageRenderer = memo(function SplitPageRenderer({ pages, pageIndex, fitMode, direction = 'left', imageStyle }) {
+export const SplitPageRenderer = memo(function SplitPageRenderer({ pages, pageIndex, fitMode, direction = 'left', imageStyle, onLastPageReady }) {
   const page = pages[pageIndex];
   const orderedHalves = direction === 'right' ? ['right', 'left'] : ['left', 'right'];
   return (
     <div className={`kv-reader-split is-${fitMode}`}>
       {orderedHalves.map((half) => (
         <div key={half} className={`kv-reader-split-half is-${half}`}>
-          <PageAsset page={page} index={pageIndex} className="kv-reader-page" style={imageStyle} />
+          <PageAsset page={page} index={pageIndex} className="kv-reader-page" style={imageStyle} onLoad={half === orderedHalves[1] && pageIndex === pages.length - 1 ? onLastPageReady : undefined} />
         </div>
       ))}
     </div>
   );
 });
 
-export const WebtoonRenderer = memo(function WebtoonRenderer({ pages, fitMode, imageStyle, onVisiblePageChange, rootRef: externalRootRef }) {
+export const WebtoonRenderer = memo(function WebtoonRenderer({ pages, fitMode, imageStyle, onVisiblePageChange, onLastPageReady, rootRef: externalRootRef }) {
   const frameRef = useRef(null);
   const internalRootRef = useRef(null);
   const rootRef = externalRootRef || internalRootRef;
@@ -65,9 +67,14 @@ export const WebtoonRenderer = memo(function WebtoonRenderer({ pages, fitMode, i
     frameRef.current = window.requestAnimationFrame(() => {
       frameRef.current = null;
       const visiblePage = measureVisibleWebtoonPage(rootRef.current);
-      if (visiblePage !== null) onVisiblePageChange?.(visiblePage);
+      if (visiblePage !== null) onVisiblePageChange?.(visiblePage, isWebtoonAtEnd(rootRef.current));
     });
   }, [onVisiblePageChange]);
+
+  const handleLastPageReady = useCallback(() => {
+    onLastPageReady?.();
+    onScroll();
+  }, [onLastPageReady, onScroll]);
 
   useEffect(() => () => {
     if (frameRef.current) {
@@ -80,7 +87,7 @@ export const WebtoonRenderer = memo(function WebtoonRenderer({ pages, fitMode, i
     <div ref={rootRef} className={`kv-reader-webtoon is-${fitMode}`} onScroll={onScroll}>
       {pages.map((page, index) => (
         <div key={page.id || index} data-kv-page-index={index}>
-          <PageAsset page={page} index={index} className="kv-reader-page" style={imageStyle} lazy />
+          <PageAsset page={page} index={index} className="kv-reader-page" style={imageStyle} lazy onLoad={index === pages.length - 1 ? handleLastPageReady : undefined} />
         </div>
       ))}
     </div>
@@ -98,6 +105,7 @@ export const ReaderRenderer = memo(function ReaderRenderer({
   splitDirection,
   pageOffset,
   emulateBook,
+  onLastPageReady,
   onVisiblePageChange,
   webtoonRootRef
 }) {
@@ -110,7 +118,7 @@ export const ReaderRenderer = memo(function ReaderRenderer({
     '--kv-reader-webtoon-width': `min(calc(${100 * normalizedZoom}vw - ${32 * normalizedZoom}px), ${1000 * normalizedZoom}px)`,
     ...(widthOverride > 0 ? { '--kv-reader-width': `${widthOverride}%` } : {})
   };
-  const shared = { pages, pageIndex, imageStyle };
+  const shared = { pages, pageIndex, imageStyle, onLastPageReady };
   if (mode === 'webtoon') {
     return (
       <WebtoonRenderer
@@ -118,6 +126,7 @@ export const ReaderRenderer = memo(function ReaderRenderer({
         fitMode={fitMode}
         imageStyle={imageStyle}
         onVisiblePageChange={onVisiblePageChange}
+        onLastPageReady={onLastPageReady}
         rootRef={webtoonRootRef}
       />
     );

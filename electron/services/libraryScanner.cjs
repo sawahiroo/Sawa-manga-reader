@@ -12,6 +12,7 @@ const {
   loadComicInfoForSourceSync
 } = require('./archive.cjs');
 const { measureSync } = require('./perfDiagnostics.cjs');
+const { isTrashDirectoryName } = require('./localTrash.cjs');
 
 const IMAGE_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif', '.jfif', '.svg', '.tif', '.tiff'
@@ -730,7 +731,9 @@ function scanLibraryInner(persistedState) {
   const categories = (persistedState.categories || []).map((categoryRecord) => {
     const exists = fs.existsSync(categoryRecord.path);
     const entries = exists ? safeReadDir(categoryRecord.path) : [];
-    const mangaDirs = sortNames(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name));
+    const mangaDirs = sortNames(entries
+      .filter((entry) => entry.isDirectory() && !isTrashDirectoryName(entry.name))
+      .map((entry) => entry.name));
     const mangas = mangaDirs.map((dirName) => {
       const manga = scanManga(path.join(categoryRecord.path, dirName), persistedState, previousScan);
       scanEntries.push(manga.scanIndexEntry, ...manga.chapters.map((chapter) => chapter.scanIndexEntry));

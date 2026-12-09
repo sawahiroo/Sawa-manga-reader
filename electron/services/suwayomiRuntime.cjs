@@ -40,6 +40,10 @@ function normalizeText(value, fallback = '') {
   return text || fallback;
 }
 
+function isExtensionStoreUrl(url) {
+  return /\.pb(?:[?#]|$)/i.test(normalizeText(url));
+}
+
 function ensureDir(dirPath) {
   if (!fs.existsSync(dirPath)) {
     fs.mkdirSync(dirPath, { recursive: true });
@@ -462,7 +466,7 @@ async function stopRuntime() {
 async function applySettings(patch = {}) {
   const settingsPatch = {};
   if (Array.isArray(patch.extensionRepos)) {
-    settingsPatch.extensionRepos = patch.extensionRepos;
+    settingsPatch.extensionRepos = patch.extensionRepos.filter((url) => !isExtensionStoreUrl(url));
   }
   if (normalizeText(patch.downloadsPath)) {
     settingsPatch.downloadsPath = patch.downloadsPath;
@@ -707,11 +711,56 @@ async function synchronizeRepositories(repositoryUrls = [], options = {}) {
     initialOpenInBrowserEnabled: false,
     systemTrayEnabled: false
   });
+  const storeUrls = repositoryUrls.filter(isExtensionStoreUrl);
+  const stores = [];
+  if (storeUrls.length > 0) {
+    const registered = await queryExtensionStoreUrls();
+    for (const indexUrl of storeUrls) {
+      try {
+        if (!registered.has(indexUrl)) {
+          await graphqlRequest(`
+            mutation SawaAddStore($url: String!) {
+              addExtensionStore(input: { indexUrl: $url }) { __typename }
+            }
+          `, { url: indexUrl });
+          registered.add(indexUrl);
+        }
+      } catch (error) {
+        stores.push({ indexUrl, error: error.message });
+      }
+    }
+  }
   await fetchExtensions();
+  for (const indexUrl of storeUrls.filter((url) => !stores.some((store) => store.indexUrl === url))) {
+    const data = await graphqlRequest(`
+      query SawaStore($url: String!) {
+        extensionStore(indexUrl: $url) {
+          name
+          extensions { nodes { pkgName name lang versionName versionCode iconUrl apkUrl isNsfw isObsolete } }
+        }
+      }
+    `, { url: indexUrl }).catch((error) => ({ error: error.message }));
+    stores.push({ indexUrl, ...data.extensionStore, error: data.error });
+  }
   return {
     runtime,
+    stores,
     extensions: await queryExtensions()
   };
+}
+
+async function queryExtensionStoreUrls() {
+  const data = await graphqlRequest('{ extensionStores { nodes { indexUrl } } }');
+  return new Set((data.extensionStores?.nodes || []).map((store) => store.indexUrl));
+}
+
+async function removeExtensionStore(indexUrl) {
+  if (!(await queryExtensionStoreUrls()).has(indexUrl)) return;
+  await graphqlRequest(`
+    mutation SawaRemoveStore($url: String!) {
+      removeExtensionStore(input: { indexUrl: $url }) { __typename }
+    }
+  `, { url: indexUrl });
 }
 
 async function updateExtension(packageName, patch) {
@@ -1036,7 +1085,9 @@ module.exports = {
   startRuntime,
   stopRuntime,
   resetRuntimeData,
+  isExtensionStoreUrl,
   synchronizeRepositories,
+  removeExtensionStore,
   queryExtensions,
   getExtension,
   installExtension,

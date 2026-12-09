@@ -871,7 +871,7 @@ export default function SettingsDrawer({
         <div className="settings-section">
           <div className="settings-section-heading"><h4>A propos</h4></div>
           <div className="settings-note">
-            <strong>Sawa Manga Library v5.0.1</strong><br />
+            <strong>Sawa Manga Library v5.0.2</strong><br />
             Bibliotheque manga locale, premium, intelligente et entierement hors ligne.
           </div>
         </div>

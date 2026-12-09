@@ -41,4 +41,27 @@ describe('segmented state persistence', () => {
     expect(fs.statSync(rootPath).mtimeMs).toBe(rootMtime);
     expect(fs.statSync(storePaths.metadata).mtimeMs).toBe(metadataMtime);
   });
+
+  it('reorders visible queue entries without dropping pinned or filtered entries', async () => {
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-segmented-state-'));
+    tempDirs.push(userDataPath);
+    process.env.SAWA_USER_DATA_PATH = userDataPath;
+    const storage = require('../electron/services/storage.cjs');
+    storage.saveState({
+      readingQueue: ['pinned', 'first', 'hidden', 'last'].map((id, index) => ({
+        id,
+        mangaId: id,
+        mangaContentId: `content-${id}`,
+        pinned: id === 'pinned',
+        updatedAt: new Date(5000 - index).toISOString()
+      }))
+    });
+
+    storage.reorderReadingQueue(['last', 'missing', 'first']);
+    await storage.flushStateWrites();
+    delete require.cache[storagePath];
+    const reload = require('../electron/services/storage.cjs');
+    expect(reload.loadState().readingQueue.map(({ id }) => id)).toEqual(['pinned', 'last', 'hidden', 'first']);
+    expect(reload.loadState().readingQueue[2]).toMatchObject({ mangaContentId: 'content-hidden' });
+  });
 });

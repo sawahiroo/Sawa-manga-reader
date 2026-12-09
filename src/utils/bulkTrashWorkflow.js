@@ -13,7 +13,7 @@ export function resolveCurrentTrashTargets(ids, mangas = []) {
 export function formatTrashConfirmation(mangas = []) {
   const targets = (Array.isArray(mangas) ? mangas : []).filter((manga) => manga?.path);
   const count = targets.length;
-  return `Envoyer ${count} dossier${count > 1 ? 's' : ''} vers la Corbeille Windows ?\n\n${targets
+  return `Envoyer ${count} dossier${count > 1 ? 's' : ''} vers la corbeille ?\n\n${targets
     .map((manga) => manga.path)
     .join('\n')}`;
 }

@@ -74,12 +74,12 @@ export default function KavitaContextMenu({
         <MenuButton icon={Image} onClick={run(() => actions.onPickCover(manga.id))}>Choisir la couverture</MenuButton>
         <MenuButton icon={Edit3} onClick={run(() => actions.onQueueWorkbench(manga.id))}>Envoyer a l atelier metadata</MenuButton>
         <Separator />
-        <MenuButton icon={ListPlus} onClick={run(() => actions.onAddMangaToQueue(manga.id))}>Ajouter a la queue</MenuButton>
+        <MenuButton icon={ListPlus} onClick={run(() => actions.onAddMangaToQueue(manga.id))}>Ajouter à la file d’attente</MenuButton>
         <MenuButton icon={ListPlus} onClick={run(() => actions.onAddNextToQueue(manga.id))}>Ajouter la suite detectee</MenuButton>
         <MenuButton icon={Archive} onClick={run(() => actions.onSetPrivateFlag(manga.id, !manga.isPrivate))}>{manga.isPrivate ? 'Retirer du coffre' : 'Envoyer au coffre'}</MenuButton>
         <Separator />
         <MenuButton icon={RefreshCw} danger onClick={run(() => actions.onResetMangaProgress(manga.id, chapterIds), `Reinitialiser la progression de "${manga.displayTitle}" ?`)}>Reinitialiser la progression</MenuButton>
-        <MenuButton icon={Trash2} danger onClick={run(() => actions.onTrashManga(manga.id), `Supprimer "${manga.displayTitle}" de la bibliotheque ?`)}>Supprimer le manga</MenuButton>
+        <MenuButton icon={Trash2} danger onClick={run(() => actions.onTrashManga(manga.id), `Envoyer "${manga.displayTitle}" à la corbeille ?`)}>Supprimer le manga</MenuButton>
       </>
     );
   }
@@ -93,7 +93,7 @@ export default function KavitaContextMenu({
         <MenuButton icon={Shield} onClick={run(() => actions.onOpenChapterIncognito(manga.id, chapter.id, 0))}>Ouvrir en incognito</MenuButton>
         <Separator />
         <MenuButton icon={Check} onClick={run(() => actions.onSetChapterReadStatus(manga.id, chapter.id, !chapter.isRead, chapter.pageCount))}>{chapter.isRead ? 'Marquer non lu' : 'Marquer lu'}</MenuButton>
-        <MenuButton icon={ListPlus} onClick={run(() => actions.onAddChapterToQueue(manga.id, chapter.id))}>Ajouter a la queue</MenuButton>
+        <MenuButton icon={ListPlus} onClick={run(() => actions.onAddChapterToQueue(manga.id, chapter.id))}>Ajouter à la file d’attente</MenuButton>
         <MenuButton icon={ListPlus} onClick={run(() => actions.onAddNextChapterToQueue(manga.id, chapter.id))}>Ajouter la suite detectee</MenuButton>
         <MenuButton icon={RefreshCw} danger onClick={run(() => actions.onResetChapterProgress(chapter.id), 'Reinitialiser la progression de ce chapitre ?')}>Reinitialiser la progression</MenuButton>
       </>
@@ -108,6 +108,7 @@ export default function KavitaContextMenu({
           actions.onSelectCategory(category.id);
           actions.onScreenChange('library');
         })}>Ouvrir la categorie</MenuButton>
+        <MenuButton icon={Trash2} onClick={run(() => actions.onOpenCategoryTrash(category.id))}>Ouvrir la corbeille</MenuButton>
         <MenuButton icon={Shield} onClick={run(() => actions.onToggleCategoryHidden(category.id))}>{category.hidden ? 'Afficher la categorie' : 'Masquer la categorie'}</MenuButton>
         <MenuButton icon={Trash2} danger onClick={run(() => actions.onRemoveCategory(category.id), `Retirer la categorie "${category.name}" ?`)}>Retirer la categorie</MenuButton>
       </>

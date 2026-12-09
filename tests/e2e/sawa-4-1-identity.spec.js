@@ -68,7 +68,7 @@ test('un deplacement reel restaure identite progression et chapitre', async () =
     const rescan = await running.page.evaluate(() => window.mangaAPI.forceRescan());
     expect(rescan.ok).toBe(true);
     const analyzed = await running.page.evaluate(() => window.mangaAPI.analyzeIdentities());
-    expect(analyzed.ok).toBe(true);
+    expect(analyzed.ok, analyzed.error).toBe(true);
 
     const after = await running.page.evaluate(() => window.mangaAPI.bootstrap());
     const moved = after.library.allMangas.find((entry) => entry.id === newMangaId);

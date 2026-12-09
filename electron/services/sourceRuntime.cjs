@@ -84,6 +84,10 @@ function uniqueStrings(values) {
 }
 
 function normalizePathString(value) {
+  if (process.platform !== 'win32') {
+    const rawPath = String(value || '');
+    return rawPath ? (path.normalize(rawPath).replace(/\/+$/, '') || path.sep) : '';
+  }
   return String(value || '')
     .replace(/\//g, '\\')
     .replace(/\\+/g, '\\')
@@ -368,10 +372,47 @@ function findSeriesLinkIndex(entries = [], candidate = {}) {
   });
 }
 
+function createSeriesLinkLookup(entries) {
+  const indexes = new Map();
+  const keysFor = (entry) => {
+    const keys = [];
+    const contentId = normalizeString(entry.localContentId);
+    const mangaId = normalizeString(entry.localMangaId);
+    const seriesPath = normalizePathString(entry.localSeriesPath);
+    if (contentId) keys.push(`content:${contentId}`);
+    if (mangaId) keys.push(`manga:${mangaId}`);
+    if (seriesPath) keys.push(`path:${seriesPath}`);
+    if (entry.connectorId && entry.seriesId) {
+      keys.push(`source:${JSON.stringify([entry.connectorId, entry.seriesId, normalizeString(entry.destinationCategoryId)])}`);
+    }
+    return keys;
+  };
+
+  function set(entry, index, previous) {
+    for (const key of previous ? keysFor(previous) : []) indexes.get(key)?.delete(index);
+    for (const key of keysFor(entry)) {
+      if (!indexes.has(key)) indexes.set(key, new Set());
+      indexes.get(key).add(index);
+    }
+  }
+
+  entries.forEach((entry, index) => set(entry, index));
+  return {
+    set,
+    find(candidate) {
+      let first = Infinity;
+      for (const key of keysFor(candidate)) {
+        for (const index of indexes.get(key) || []) first = Math.min(first, index);
+      }
+      return Number.isFinite(first) ? first : -1;
+    }
+  };
+}
+
 function upsertDraftSeriesLink(draft, linkInput = {}, options = {}) {
   const normalized = normalizeSeriesLink(linkInput);
   if (!normalized) return;
-  const linkIndex = findSeriesLinkIndex(draft.seriesLinks, normalized);
+  const linkIndex = options.lookup?.find(normalized) ?? findSeriesLinkIndex(draft.seriesLinks, normalized);
   const current = linkIndex >= 0 ? draft.seriesLinks[linkIndex] : null;
   const chapterState = mergeSeriesLinkChapterState(current, normalized);
   const merged = normalizeSeriesLink({
@@ -384,6 +425,7 @@ function upsertDraftSeriesLink(draft, linkInput = {}, options = {}) {
       : nowIso()
   });
   if (!merged) return;
+  options.lookup?.set(merged, linkIndex >= 0 ? linkIndex : draft.seriesLinks.length, current);
   if (linkIndex >= 0) {
     draft.seriesLinks[linkIndex] = merged;
     return;
@@ -443,8 +485,8 @@ function collectNormalizedPathAncestors(value) {
   let current = normalized;
   while (current) {
     ancestors.push(current);
-    const parent = current.replace(/\\[^\\]+$/, '');
-    if (!parent || parent === current || /^[a-z]:$/i.test(parent)) break;
+    const parent = path.dirname(current);
+    if (parent === current || parent === '.' || parent === path.parse(current).root) break;
     current = parent;
   }
   return ancestors;
@@ -473,8 +515,8 @@ function buildSeriesLinkFromImportHistory(manga = {}, existingLink = null, impor
         if (!localPath) return false;
         return (
           localPath === normalizedSeriesPath
-          || localPath.startsWith(`${normalizedSeriesPath}\\`)
-          || normalizedSeriesPath.startsWith(`${localPath}\\`)
+          || localPath.startsWith(`${normalizedSeriesPath}${path.sep}`)
+          || normalizedSeriesPath.startsWith(`${localPath}${path.sep}`)
         );
       });
 
@@ -1180,10 +1222,17 @@ async function waitForRuntimeExtension(packageName, options = {}) {
   return lastMatch;
 }
 
-async function reconcileRuntimeExtensions() {
-  const runtimeExtensions = await suwayomiRuntime.queryExtensions();
+async function reconcileRuntimeExtensions(listedExtensions) {
+  const runtimeExtensions = listedExtensions ?? await suwayomiRuntime.queryExtensions();
+  const listedPackages = new Set(runtimeExtensions.map((entry) => entry.pkgName));
+  const unlistedInstalled = loadSourcesState().extensions.filter((entry) => (
+    entry.installed && entry.runtimeKind === 'suwayomi' && !listedPackages.has(entry.packageName)
+  ));
+  const exactMatches = await Promise.all(unlistedInstalled.map((entry) => (
+    suwayomiRuntime.getExtension(entry.packageName).catch(() => null)
+  )));
   const hydratedRuntimeExtensions = await Promise.all(
-    runtimeExtensions.map(async (entry) => {
+    [...runtimeExtensions, ...exactMatches.filter(Boolean)].map(async (entry) => {
       const packageName = normalizeString(entry?.pkgName);
       const runtimeSources = extractRuntimeSourceNodes(entry);
       if (!entry?.isInstalled || runtimeSources.length > 0 || !packageName) {
@@ -1242,8 +1291,8 @@ async function reconcileRuntimeExtensions() {
       repository.catalog.forEach((entry) => {
         const runtimeEntry = runtimeByPackage.get(normalizeString(entry.packageName || entry.id));
         const existing = installedById.get(entry.id);
-        if (runtimeEntry?.isInstalled || existing?.installed) {
-          installedById.set(entry.id, mapRuntimeExtensionToInstalled(runtimeEntry || {}, {
+        if (runtimeEntry && (runtimeEntry.isInstalled || existing?.installed)) {
+          installedById.set(entry.id, mapRuntimeExtensionToInstalled(runtimeEntry, {
             ...entry,
             ...existing,
             enabled: existing?.enabled !== false
@@ -1618,10 +1667,20 @@ function addRepository(input = {}) {
   };
 }
 
-function removeRepository(repositoryId) {
+async function removeRepository(repositoryId) {
   const normalizedId = normalizeString(repositoryId);
   if (!normalizedId || normalizedId === BUNDLED_REPOSITORY_ID) {
     throw new Error('Depot introuvable.');
+  }
+
+  const state = loadSourcesState();
+  const repository = state.repositories.find((entry) => entry.id === normalizedId);
+  if (repository?.trusted && repository.catalogUrl === repository.url && suwayomiRuntime.isExtensionStoreUrl(repository.url)) {
+    await suwayomiRuntime.startRuntime({
+      extensionRepos: buildActiveRepositoryUrls(state.repositories),
+      ...buildRuntimeAttachOptions(state)
+    });
+    await suwayomiRuntime.removeExtensionStore(repository.url);
   }
 
   updateSourcesState((draft) => {
@@ -1646,6 +1705,10 @@ async function syncRepositories() {
     const nextRepository = normalizeRepository(repository);
     if (!nextRepository) continue;
     if (!nextRepository.enabled) {
+      synced.push(nextRepository);
+      continue;
+    }
+    if (suwayomiRuntime.isExtensionStoreUrl(nextRepository.url)) {
       synced.push(nextRepository);
       continue;
     }
@@ -1683,6 +1746,35 @@ async function syncRepositories() {
       buildRuntimeAttachOptions(loadSourcesState())
     );
     updateSourcesState((draft) => {
+      const stores = new Map((runtimeResult.stores || []).map((store) => [store.indexUrl, store]));
+      draft.repositories = draft.repositories.map((repository) => {
+        if (!repository.enabled || !suwayomiRuntime.isExtensionStoreUrl(repository.url)) return repository;
+        const store = stores.get(repository.url);
+        const error = repository.trusted
+          ? store?.error || (!store ? 'Catalogue Suwayomi indisponible.' : '')
+          : 'Approuve ce depot avant de le synchroniser.';
+        if (error) return { ...repository, status: 'error', error, lastSyncedAt: nowIso() };
+        return normalizeRepository({
+          ...repository,
+          name: store.name || repository.name,
+          catalogUrl: store.indexUrl,
+          status: 'ready',
+          error: '',
+          lastSyncedAt: nowIso(),
+          catalog: (store.extensions?.nodes || []).filter((entry) => !entry.isObsolete).map((entry) => ({
+            id: entry.pkgName,
+            packageName: entry.pkgName,
+            displayName: entry.name,
+            version: entry.versionName,
+            versionCode: entry.versionCode,
+            apkUrl: entry.apkUrl,
+            iconUrl: entry.iconUrl,
+            languages: [entry.lang],
+            nsfw: entry.isNsfw,
+            runtimeKind: 'suwayomi'
+          }))
+        });
+      });
       draft.runtime.kind = RUNTIME_KIND;
       draft.runtime.version = normalizeString(runtimeResult.runtime?.version, RUNTIME_VERSION);
       draft.runtime.state = normalizeString(runtimeResult.runtime?.state, 'running');
@@ -1690,17 +1782,20 @@ async function syncRepositories() {
       draft.runtime.port = runtimeResult.runtime?.port ?? null;
       draft.runtime.startedAt = normalizeString(runtimeResult.runtime?.startedAt, draft.runtime.startedAt || nowIso());
       draft.runtime.lastSyncAt = nowIso();
-      draft.runtime.needsAttention = synced.some((repo) => repo.status === 'error');
-      draft.runtime.lastError = draft.runtime.needsAttention
-        ? synced.find((repo) => repo.status === 'error')?.error || ''
-        : '';
+      draft.runtime.lastError = draft.repositories.find((repo) => repo.status === 'error')?.error || '';
+      draft.runtime.needsAttention = Boolean(draft.runtime.lastError);
       return draft;
     });
-    await reconcileRuntimeExtensions();
+    await reconcileRuntimeExtensions(runtimeResult.extensions);
   } catch (error) {
     updateSourcesState((draft) => {
       draft.runtime.needsAttention = true;
       draft.runtime.lastError = normalizeString(error?.message, 'Impossible de synchroniser Suwayomi.');
+      draft.repositories = draft.repositories.map((repository) => (
+        repository.enabled && suwayomiRuntime.isExtensionStoreUrl(repository.url)
+          ? { ...repository, status: 'error', error: draft.runtime.lastError, lastSyncedAt: nowIso() }
+          : repository
+      ));
       return draft;
     });
   }
@@ -2077,6 +2172,7 @@ function reconcileSeriesLinksWithLibrary(mangas = []) {
     const mangaById = new Map();
     const mangaByPath = new Map();
     const importHistoryPathIndex = buildImportHistoryPathIndex(draft.importHistory);
+    const seriesLinkLookup = createSeriesLinkLookup(draft.seriesLinks);
 
     safeMangas.forEach((manga) => {
       if (manga?.contentId) mangaByContentId.set(manga.contentId, manga);
@@ -2086,7 +2182,7 @@ function reconcileSeriesLinksWithLibrary(mangas = []) {
     });
 
     safeMangas.forEach((manga) => {
-      const existingIndex = findSeriesLinkIndex(draft.seriesLinks, {
+      const existingIndex = seriesLinkLookup.find({
         localContentId: manga?.contentId,
         localMangaId: manga?.id,
         localSeriesPath: manga?.path
@@ -2104,7 +2200,7 @@ function reconcileSeriesLinksWithLibrary(mangas = []) {
       const inferredLink = buildSeriesLinkFromProvenance(manga, existing)
         || buildSeriesLinkFromImportHistory(manga, existing, draft.importHistory, importHistoryPathIndex);
       if (inferredLink) {
-        upsertDraftSeriesLink(draft, inferredLink);
+        upsertDraftSeriesLink(draft, inferredLink, { lookup: seriesLinkLookup });
       }
     });
 
@@ -2124,8 +2220,9 @@ function reconcileSeriesLinksWithLibrary(mangas = []) {
       }) || entry;
     });
     const dedupedLinks = [];
+    const dedupeLookup = createSeriesLinkLookup(dedupedLinks);
     [...draft.seriesLinks].reverse().forEach((entry) => {
-      upsertDraftSeriesLink({ seriesLinks: dedupedLinks }, entry, { touch: false });
+      upsertDraftSeriesLink({ seriesLinks: dedupedLinks }, entry, { touch: false, lookup: dedupeLookup });
     });
     draft.seriesLinks = dedupedLinks.sort((left, right) => {
       const leftKey = left.localContentId || left.localMangaId || normalizePathString(left.localSeriesPath)

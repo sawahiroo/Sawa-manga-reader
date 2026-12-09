@@ -16,14 +16,20 @@ async function expectRestored(page, librarySelector, expected) {
   return readScrollSnapshot(page, librarySelector);
 }
 
-async function firstFullyVisibleMangaId(page, librarySelector) {
+async function firstVisibleMangaTarget(page, librarySelector) {
   return page.locator(`${librarySelector} [data-manga-id]`).evaluateAll((cards, selector) => {
     const viewport = document.querySelector(selector)?.getBoundingClientRect();
     if (!viewport) return null;
-    return cards.find((card) => {
+    for (const card of cards) {
       const rect = card.getBoundingClientRect();
-      return rect.top >= viewport.top + 2 && rect.bottom <= viewport.bottom - 2;
-    })?.getAttribute('data-manga-id') || null;
+      const x = rect.left + 24;
+      const y = Math.max(rect.top, viewport.top) + 24;
+      if (x > viewport.left && x < viewport.right && y < Math.min(rect.bottom, viewport.bottom)
+        && document.elementFromPoint(x, y)?.closest('[data-manga-id]') === card) {
+        return { x, y };
+      }
+    }
+    return null;
   }, librarySelector);
 }
 
@@ -39,15 +45,14 @@ test('Sawa conserve l ancre sur clic molette, retour, onglet et redemarrage', as
 
     const activeTabBefore = await page.locator('.titlebar-tabs-layout .browser-tab-active').getAttribute('data-tab-id');
     const tabsBefore = await page.locator('.titlebar-tabs-layout [data-tab-id]').count();
-    const clickableMangaId = await firstFullyVisibleMangaId(page, librarySelector);
-    expect(clickableMangaId).toBeTruthy();
-    const clickableCard = page.locator(`${librarySelector} [data-manga-id="${clickableMangaId}"]`).first();
-    await clickableCard.click({ button: 'middle', position: { x: 24, y: 24 } });
+    const target = await firstVisibleMangaTarget(page, librarySelector);
+    expect(target).toBeTruthy();
+    await page.mouse.click(target.x, target.y, { button: 'middle' });
     await expect(page.locator('.titlebar-tabs-layout [data-tab-id]')).toHaveCount(tabsBefore + 1);
     await expect(page.locator('.titlebar-tabs-layout .browser-tab-active')).toHaveAttribute('data-tab-id', activeTabBefore);
     await expectRestored(page, librarySelector, before);
 
-    await clickableCard.click({ button: 'left', position: { x: 24, y: 24 } });
+    await page.mouse.click(target.x, target.y);
     await expect(page.locator('.detail-view')).toBeVisible();
     await page.keyboard.press('Alt+ArrowLeft');
     await expect(page.locator(librarySelector)).toBeVisible();
@@ -81,10 +86,9 @@ test('Kavita conserve l ancre pendant une ouverture en arriere-plan', async () =
     running = await launchSawa(profile);
     const before = await scrollToStableOffset(running.page, running.librarySelector, 2400);
     expect(before.anchorId).toBeTruthy();
-    const clickableMangaId = await firstFullyVisibleMangaId(running.page, running.librarySelector);
-    expect(clickableMangaId).toBeTruthy();
-    const card = running.page.locator(`${running.librarySelector} [data-manga-id="${clickableMangaId}"]`).first();
-    await card.click({ button: 'middle', position: { x: 20, y: 20 } });
+    const target = await firstVisibleMangaTarget(running.page, running.librarySelector);
+    expect(target).toBeTruthy();
+    await running.page.mouse.click(target.x, target.y, { button: 'middle' });
     await expectRestored(running.page, running.librarySelector, before);
   } finally {
     await running?.application?.close().catch(() => {});

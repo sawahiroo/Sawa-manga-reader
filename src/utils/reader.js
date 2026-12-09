@@ -462,6 +462,32 @@ export function buildMangaJPSpreadRanges(pageCount) {
   return ranges;
 }
 
+export function findClosestWebtoonAnchor(pages, anchorY) {
+  if (!pages.length) return null;
+
+  // The webtoon lays out pages in one vertical column. Find the two pages
+  // around the anchor without measuring every page in a long chapter.
+  const topAt = (index) => pages[index].getBoundingClientRect().top;
+  function firstAtOrBelow(target) {
+    let start = 0;
+    let end = pages.length;
+    while (start < end) {
+      const middle = Math.floor((start + end) / 2);
+      if (topAt(middle) < target) start = middle + 1;
+      else end = middle;
+    }
+    return start;
+  }
+
+  const below = firstAtOrBelow(anchorY);
+  if (below === 0) return pages[0];
+  const above = below - 1;
+  const aboveTop = topAt(above);
+  if (below < pages.length && topAt(below) - anchorY < anchorY - aboveTop) return pages[below];
+  if (above === 0 || topAt(above - 1) < aboveTop) return pages[above];
+  return pages[firstAtOrBelow(aboveTop)];
+}
+
 export function getProgressPercent(progress) {
   if (!progress || typeof progress.pageIndex !== 'number' || !progress.pageCount) return 0;
   return Math.max(0, Math.min(100, Math.round(((progress.pageIndex + 1) / progress.pageCount) * 100)));

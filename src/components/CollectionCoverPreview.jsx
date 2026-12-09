@@ -24,7 +24,7 @@ function CollectionCoverPreview({ collection, mangas = [], compact = false }) {
       aria-label={`Aperçu ${appearance.type}`}
     >
       {covers.map((manga, index) => (
-        <div key={manga.id} className="collection-cover-preview-item" style={{ '--cover-index': index }}>
+        <div key={manga.id} className="collection-cover-preview-item" style={{ '--cover-index': index }} data-manga-tab-hover={manga.id}>
           {manga.coverSrc || manga.coverMediaType === 'pdf' ? (
             <MediaAsset
               src={manga.coverSrc}

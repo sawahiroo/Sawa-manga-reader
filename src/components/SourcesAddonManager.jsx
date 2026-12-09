@@ -504,7 +504,7 @@ export default function SourcesAddonManager({
               if (!result?.ok) throw new Error(result?.error || 'Synchronisation impossible.');
               setRuntime(result?.runtime || null);
               await refresh();
-              setFeedback('Catalogues synchronises.');
+              setFeedback(result.runtime?.lastError || 'Catalogues synchronisés.');
             })}
           >
             <RefreshIcon size={14} /> Synchroniser
@@ -588,7 +588,7 @@ export default function SourcesAddonManager({
                   if (!result?.ok) throw new Error(result?.error || 'Synchronisation impossible.');
                   setRuntime(result?.runtime || null);
                   await refresh();
-                  setFeedback('Catalogues synchronises.');
+                  setFeedback(result.runtime?.lastError || 'Catalogues synchronisés.');
                 })}
               >
                 <RefreshIcon size={14} /> Sync

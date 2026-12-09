@@ -432,8 +432,10 @@ export async function removeIsolatedProfile(profileRoot) {
 
 export async function launchSawa(profileRoot, extraEnv = {}) {
   const startedAt = performance.now();
+  const executablePath = String(extraEnv.SAWA_PACKAGED_EXE ?? process.env.SAWA_PACKAGED_EXE ?? '').trim();
   const application = await electron.launch({
-    args: ['.'],
+    args: executablePath ? [] : ['.'],
+    ...(executablePath ? { executablePath: path.resolve(executablePath) } : {}),
     cwd: REPO_ROOT,
     env: {
       ...process.env,

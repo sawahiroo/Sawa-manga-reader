@@ -63,6 +63,7 @@ function HeroCarousel({ mangas, onOpen, onContextMenu }) {
                 key={manga.id}
                 type="button"
                 data-cidx={index}
+                data-manga-tab-hover={manga.id}
                 className={`hero-carousel-card ${index === activeIdx ? 'hero-carousel-card-active' : ''}`}
                 onClick={() => onOpen(manga.id)}
                 onFocus={() => setActiveIdx(index)}
@@ -115,7 +116,7 @@ function HorizonHero({ mangas, onOpen, onContextMenu, cinematicBackdrop = true, 
           <span>{featured.chapterCount || 0} chapitres</span>
           {Number(featured.progressPercent || 0) > 0 ? <span>{featured.progressPercent}% lu</span> : null}
         </div>
-        <button type="button" className="primary-button horizon-resume-action" onClick={() => onOpen(featured.id)}>
+        <button type="button" className="primary-button horizon-resume-action" data-manga-tab-hover={featured.id} onClick={() => onOpen(featured.id)}>
           {resume ? 'Continuer' : 'Ouvrir'}
         </button>
       </div>
@@ -123,7 +124,7 @@ function HorizonHero({ mangas, onOpen, onContextMenu, cinematicBackdrop = true, 
         <div className="horizon-recents-heading"><strong>Récents</strong><span>{recents.length} œuvres</span></div>
         <div className="horizon-recents-rail">
           {recents.map((manga) => (
-            <button key={manga.id} type="button" className="horizon-recent-card" onClick={() => onOpen(manga.id)} onContextMenu={(event) => onContextMenu(event, { type: 'manga', manga })}>
+            <button key={manga.id} type="button" className="horizon-recent-card" data-manga-tab-hover={manga.id} onClick={() => onOpen(manga.id)} onContextMenu={(event) => onContextMenu(event, { type: 'manga', manga })}>
               {manga.coverSrc ? <MediaAsset src={manga.coverSrc} thumbnail alt="" loading="lazy" maxWidth={240} maxHeight={360} /> : <span className="cover-fallback">{manga.displayTitle?.[0] || '?'}</span>}
               <span><strong>{manga.displayTitle}</strong><small>{manga.chapterCount || 0} ch.</small></span>
             </button>

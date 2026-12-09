@@ -1,10 +1,10 @@
 # Sawa Manga Library
 
-Sawa Manga Library est une application Windows locale pour lire, organiser et enrichir une bibliothèque de mangas. Elle fonctionne sans compte et sans serveur distant obligatoire: les fichiers, la progression et les données utilisateur restent sur l'ordinateur.
+Sawa Manga Library est une application locale pour lire, organiser et enrichir une bibliothèque de mangas. Elle est disponible pour Windows et un paquet de test est fourni pour Linux Mint Cinnamon sur x86-64. Les fichiers, la progression et les données utilisateur restent sur l'ordinateur. L'application fonctionne sans compte ni serveur distant obligatoire.
 
 [Télécharger les releases officielles](https://github.com/tsukihiro-nomel/Sawa-manga-reader/releases)
 
-> Le dépôt prépare la version `5.0.1`. La release publique actuellement disponible peut encore correspondre à une version antérieure. Pour la v5.0.1, l'installateur attendu est `Sawa-Setup-5.0.1.exe`.
+> La version `5.0.2` fournit `Sawa-Setup-5.0.2.exe` pour Windows et `Sawa-5.0.2-amd64.deb` pour Linux Mint Cinnamon sur x86-64.
 
 ## Aperçu
 
@@ -272,6 +272,8 @@ Quand le Coffre est verrouillé, les titres et compteurs privés ne doivent pas 
 
 Les Sources web sont facultatives. Elles nécessitent l'addon intégré, un runtime compatible et Java 21 ou le JRE embarqué.
 
+Pour un dépôt Mihon qui publie un catalogue `index.pb`, ajoutez l’URL complète du fichier depuis le gestionnaire de Sources web, puis synchronisez les catalogues. Ce format a été vérifié avec Suwayomi 2.4.2373. Pour Keiyoushi, le dépôt publie l’adresse du catalogue dans sa section Usage. [Dépôt Keiyoushi](https://github.com/keiyoushi/extensions#usage)
+
 Les extensions communautaires proviennent de services tiers. Vérifiez leur origine et leurs conditions d'utilisation. Les chapitres importés deviennent des fichiers locaux dans la bibliothèque choisie.
 
 ### Maintenance Et Migration
@@ -417,6 +419,28 @@ npm run dist:win
 ```
 
 Toutes les sorties Electron Builder sont placées dans `release/`.
+
+### Paquet Linux Mint x86-64
+
+Construire le paquet depuis Linux avec Node.js 22 et les dépendances du projet installées avec `npm ci`.
+
+```bash
+npm run dist:linux -- --x64 --publish never
+```
+
+Le fichier `release/Sawa-<version>-amd64.deb` s’installe avec le gestionnaire de paquets de Mint ou avec `sudo apt install ./release/Sawa-<version>-amd64.deb` en remplaçant `<version>` par la version construite.
+
+- Pour l’OCR local, installer Tesseract et les données de langue nécessaires. Sawa cherche `tesseract` dans le `PATH` ou via `SAWA_TESSERACT_PATH`.
+- Pour Sources web, utiliser Java 21 ou supérieur et le fichier JAR de Suwayomi. Le paquet inclut le JAR lorsque `.codex-cache/suwayomi/Suwayomi-Server.jar` est présent à la construction. Avec un JAR externe, `SAWA_SUWAYOMI_JAR` doit pointer vers sa copie locale. [Versions officielles de Suwayomi](https://github.com/Suwayomi/Suwayomi-Server/releases)
+
+Le paquet a été installé et lancé en session live dans une VM Linux Mint 22.3 Cinnamon. Le rapport d’audit décrit les essais réalisés et les vérifications de livraison restantes. [Rapport de validation](docs/audit-sawa-fiabilite-linux.md)
+
+Depuis un dépôt de travail, ces tests peuvent cibler l’exécutable installé sur Mint.
+
+```bash
+SAWA_PACKAGED_EXE="$(command -v sawa-manga-library)" npm run test:e2e -- \
+  tests/e2e/packaged-smoke.spec.js tests/e2e/sawa-5-0-reading-flow.spec.js
+```
 
 ## Validation Avant Release
 

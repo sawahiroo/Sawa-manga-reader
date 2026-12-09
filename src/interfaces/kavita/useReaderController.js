@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveReaderCommand } from './readerCommands.js';
+import { isWebtoonAtEnd, useContinuousReading } from '../../utils/useContinuousReading.js';
 
 const MODE_ALIASES = {
   single: 'single',
@@ -23,6 +24,7 @@ export default function useReaderController({
   chapters = [],
   initialPageIndex = 0,
   autoHideUI = true,
+  autoNextChapter = false,
   readerSettings = {},
   shortcuts = {},
   overlayPinned = false,
@@ -46,6 +48,7 @@ export default function useReaderController({
   const [overlaysVisible, setOverlaysVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [secondaryOpen, setSecondaryOpen] = useState(false);
+  const [webtoonAtEnd, setWebtoonAtEnd] = useState(false);
   const chromePinned = overlayPinned || settingsOpen || secondaryOpen;
   const hideTimerRef = useRef(null);
   const pageFrameRef = useRef(null);
@@ -56,7 +59,7 @@ export default function useReaderController({
   settingsChangeRef.current = onReaderSettingsChange;
 
   const chapterIndex = useMemo(
-    () => chapters.findIndex((entry) => entry.id === chapter.id || entry.contentId === chapter.contentId),
+    () => chapters.findIndex((entry) => entry.id === chapter.id || (chapter.contentId && entry.contentId === chapter.contentId)),
     [chapters, chapter.id, chapter.contentId]
   );
   const previousChapter = chapterIndex > 0 ? chapters[chapterIndex - 1] : null;
@@ -93,6 +96,18 @@ export default function useReaderController({
   }, [pages.length]);
 
   const pageStep = mode === 'double-ltr' || mode === 'double-rtl' ? 2 : 1;
+  const lastPageIndex = pages.length - 1;
+  const spreadOffset = pageStep === 2 && pageOffset ? 1 : 0;
+  const atChapterEnd = mode === 'webtoon'
+    ? webtoonAtEnd
+    : pageIndex + spreadOffset + pageStep - 1 >= lastPageIndex;
+
+  const handleWebtoonPage = useCallback((index, atEnd) => {
+    setWebtoonAtEnd(atEnd);
+    goToPage(index);
+  }, [goToPage]);
+
+  const verifyEnd = useCallback(() => mode !== 'webtoon' || isWebtoonAtEnd(webtoonRootRef.current), [mode, pageIndex]);
   const previous = useCallback(() => {
     if (pageIndex > 0) {
       goToPage(pageIndex - pageStep);
@@ -126,19 +141,34 @@ export default function useReaderController({
     root.scrollBy({ top: direction * distance, behavior: 'auto' });
   }, [nextChapter, onOpenChapter, previousChapter]);
 
-  useEffect(() => {
+  const reportProgress = useCallback((position = pageIndex) => {
+    if (!pages.length) return;
     progressChangeRef.current?.({
       mangaId: manga.id,
       chapterId: chapter.id,
-      pageIndex,
+      pageIndex: position,
       pageCount: pages.length,
       mode,
       fitMode,
       zoom,
       scrollTop: mode === 'webtoon' ? Number(webtoonRootRef.current?.scrollTop || 0) : 0,
-      scrollRatio: progressPercent / 100
+      scrollRatio: pages.length > 1 ? position / lastPageIndex : 0
     });
-  }, [chapter.id, fitMode, manga.id, mode, pageIndex, pages.length, progressPercent, zoom]);
+  }, [chapter.id, fitMode, lastPageIndex, manga.id, mode, pageIndex, pages.length, zoom]);
+
+  useEffect(() => reportProgress(), [reportProgress]);
+
+  const onLastPageReady = useContinuousReading({
+    enabled: autoNextChapter,
+    nextChapterId: nextChapter?.id,
+    lastPage: pages[lastPageIndex],
+    atEnd: atChapterEnd,
+    verifyEnd,
+    onAdvance: (chapterId) => {
+      reportProgress(lastPageIndex);
+      onOpenChapter?.(chapterId, 'restart');
+    }
+  });
 
   useEffect(() => {
     settingsChangeRef.current?.({
@@ -254,6 +284,8 @@ export default function useReaderController({
     previousChapter,
     nextChapter,
     webtoonRootRef,
+    handleWebtoonPage,
+    onLastPageReady,
     setMode,
     setFitMode,
     setZoom: (value) => setZoom(clamp(Number(value), 0.5, 3)),

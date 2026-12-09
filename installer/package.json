@@ -1,6 +1,6 @@
 {
   "name": "sawa-installer",
-  "version": "5.0.1",
+  "version": "5.0.2",
   "main": "main/main.cjs",
   "productName": "Sawa Installer",
   "description": "Sawa Manga Library — Setup",

@@ -78,6 +78,8 @@ import { createOptimisticMutationManager } from './utils/optimisticMutationManag
 import { createSettingsPersistenceController } from './utils/settingsPersistence.js';
 import { createBackgroundRefreshController } from './utils/backgroundRefresh.js';
 import { attachWorkGroupMetadata, projectCanonicalMangas } from './utils/workGroups.js';
+import { matchHoveredMangaTabs } from './utils/tabHover.js';
+import { useMangaTabHover } from './utils/useMangaTabHover.js';
 import {
   createSelectionSessionsState,
   getSelectionSession,
@@ -1770,7 +1772,7 @@ export default function App() {
 
   const readingQueue = payload?.persisted?.readingQueue ?? [];
   const readingQueueEntries = useMemo(() => {
-    return readingQueue.map((entry, index) => {
+    return readingQueue.map((entry) => {
       const manga = findManga(library, entry.mangaContentId || entry.mangaId)
         || findManga(vaultLibrary, entry.mangaContentId || entry.mangaId)
         || findManga({ allMangas: selectableMangas }, entry.mangaContentId || entry.mangaId);
@@ -1781,7 +1783,7 @@ export default function App() {
         : null;
 
       return {
-        key: `${entry.mangaId}:${entry.chapterId || 'manga'}:${index}`,
+        key: entry.id,
         raw: entry,
         manga,
         chapter,
@@ -2030,10 +2032,31 @@ export default function App() {
     };
   }, [activeView.screen, currentChapterData.chapter?.id, currentChapterData.chapter?.path, chapterPagesCache[currentChapterData.chapter?.id]]);
 
+  const tabContents = useMemo(() => tabs.map((tab) => {
+    const view = getTabView(tab);
+    const manga = view.mangaId ? findManga(entityLibrary, view.mangaId) : null;
+    return { tab, view, manga };
+  }), [tabs, entityLibrary]);
+
+  const hoverScope = payload && activeView.screen === 'library'
+    && ['library', 'vault', 'favorites', 'recents', 'collections'].includes(activeScreen)
+    && !(activeScreen === 'vault' && vaultState.locked)
+    ? JSON.stringify([interfaceMode, visualVariant, activeWorkspaceId, activeScrollKey,
+      Boolean(activeTab.incognito), Boolean(vaultState.locked), Boolean(vaultState.stealthMode)])
+    : null;
+  const hoveredMangaId = useMangaTabHover(hoverScope);
+  const hoverSourceMangas = activeScreen === 'vault' ? vaultLibrary.allMangas : library.allMangas;
+  const visiblePrivateIds = useMemo(() => new Set(
+    hoverSourceMangas.filter((manga) => manga.isPrivate).map((manga) => manga.id)
+  ), [hoverSourceMangas]);
+  const hoveredTabIds = useMemo(() => matchHoveredMangaTabs(
+    hoveredMangaId ? findManga(entityLibrary, hoveredMangaId) : null,
+    tabContents,
+    { incognito: Boolean(activeTab.incognito), visiblePrivateIds }
+  ), [hoveredMangaId, entityLibrary, tabContents, activeTab.incognito, visiblePrivateIds]);
+
   const tabsMeta = useMemo(() => {
-    return tabs.map((tab) => {
-      const view = getTabView(tab);
-      const manga = view.mangaId ? findManga(entityLibrary, view.mangaId) : null;
+    return tabContents.map(({ tab, view, manga }) => {
       const secureMeta = (meta) => neutralizeLockedVaultTabs(meta, view, vaultState, manga);
       const chapter = view.chapterId && manga
         ? manga.chapters.find((item) => matchesEntityReference(item, view.chapterId)) ?? null
@@ -2099,7 +2122,7 @@ export default function App() {
         subtitle: chapter?.name ?? 'Mode lecture'
       });
     });
-  }, [tabs, entityLibrary, activeScreen, selectedCategory, sourcesSection, vaultState]);
+  }, [tabContents, selectedCategory, sourcesSection, vaultState]);
 
   const activeTabMeta = useMemo(
     () => tabsMeta.find((tab) => tab.id === activeTabId) ?? tabsMeta[0] ?? null,
@@ -2110,6 +2133,9 @@ export default function App() {
 
   useEffect(() => {
     const dismiss = () => closeContextMenu();
+    const dismissOnScrollGesture = (event) => {
+      if (!event.target?.closest?.('.context-menu')) closeContextMenu();
+    };
     const onKeyDown = (event) => {
       if (event.key === 'Escape') closeContextMenu();
     };
@@ -2117,13 +2143,15 @@ export default function App() {
     window.addEventListener('mousedown', dismiss);
     window.addEventListener('resize', dismiss);
     window.addEventListener('blur', dismiss);
-    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('wheel', dismissOnScrollGesture, { capture: true, passive: true });
+    window.addEventListener('touchmove', dismissOnScrollGesture, { capture: true, passive: true });
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('mousedown', dismiss);
       window.removeEventListener('resize', dismiss);
       window.removeEventListener('blur', dismiss);
-      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('wheel', dismissOnScrollGesture, true);
+      window.removeEventListener('touchmove', dismissOnScrollGesture, true);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [closeContextMenu]);
@@ -3062,11 +3090,43 @@ export default function App() {
     });
   }
 
+  async function handleOpenCategoryTrash(categoryId) {
+    try {
+      const result = await window.mangaAPI.openCategoryTrash(categoryId);
+      if (result?.ok) return;
+      throw new Error(result?.error || 'Action indisponible.');
+    } catch (error) {
+      const id = `category-trash:${categoryId}`;
+      setReliabilityIssues((current) => [
+        ...current.filter((issue) => issue.id !== id),
+        { id, title: 'Impossible d’ouvrir la corbeille', message: error.message }
+      ]);
+    }
+  }
+
+  function showTrashLocation(results, id) {
+    const paths = [...new Set(results.filter((entry) => entry.ok && entry.trashDirectory).map((entry) => entry.trashDirectory))];
+    if (!paths.length) return;
+    setReliabilityIssues((current) => [
+      ...current.filter((issue) => issue.id !== id),
+      {
+        id,
+        kind: 'success',
+        title: 'Déplacé dans la corbeille Sawa',
+        message: 'Chaque dossier de récupération contient le chemin d’origine.',
+        details: paths.join('\n'),
+        actionLabel: paths.length === 1 ? 'Ouvrir la corbeille' : undefined,
+        retry: paths.length === 1 ? () => window.mangaAPI.openMediaSource(paths[0]) : undefined
+      }
+    ]);
+  }
+
   async function handleTrashManga(mangaId) {
     captureCurrentViewScroll();
     const result = await window.mangaAPI.trashManga(mangaId);
     await refreshWith(Promise.resolve(result));
     const deletion = result?.bulkTrash?.results?.find((entry) => entry.mangaId === mangaId);
+    if (deletion?.ok) showTrashLocation([deletion], `trash-success:${mangaId}`);
     if (deletion?.ok && activeView.mangaId === mangaId) {
       replaceActiveView(normalizeView());
     }
@@ -3830,6 +3890,7 @@ export default function App() {
         updatePayloadTracked((previous) => applyBulkTrashPatch(previous, update.patch));
       }
       if (update.succeededIds.length) {
+        showTrashLocation(update.results, `bulk-trash-success:${jobId}`);
         dispatchSelection({
           type: 'remove',
           key: context.selectionKey,
@@ -4007,7 +4068,7 @@ export default function App() {
   }
 
   async function handleReorderQueue(nextItems) {
-    const nextPayload = await window.mangaAPI.saveReadingQueue(nextItems.map((item) => item.raw));
+    const nextPayload = await window.mangaAPI.reorderReadingQueue(nextItems.map((item) => item.key));
     setPayload(nextPayload);
   }
 
@@ -4305,7 +4366,7 @@ export default function App() {
         actionItem('Gérer les collections', () => {
           setCollectionPickerManga(context.manga);
         }, { icon: <LayersIcon size={14} /> }),
-        actionItem('Ajouter à la queue', () => handleUpsertQueueItem(buildQueueDraft(context.manga.id, null, 'manual')), { icon: <LayersIcon size={14} /> }),
+        actionItem('Ajouter à la file d’attente', () => handleUpsertQueueItem(buildQueueDraft(context.manga.id, null, 'manual')), { icon: <LayersIcon size={14} /> }),
         actionItem('Ajouter la suite détectée', () => nextQueueDraft ? handleUpsertQueueItem(nextQueueDraft) : null, {
           icon: <ChevronRightIcon size={14} />,
           disabled: !nextQueueDraft
@@ -4336,7 +4397,7 @@ export default function App() {
         actionItem(context.chapter.isRead ? 'Marquer ce chapitre comme non lu' : 'Marquer ce chapitre comme lu', () => handleSetChapterReadStatus(context.manga.id, context.chapter.id, !context.chapter.isRead, context.chapter.pageCount), {
           icon: <BookIcon size={14} />
         }),
-        actionItem('Ajouter à la queue', () => handleUpsertQueueItem(buildQueueDraft(context.manga.id, context.chapter.id, 'manual')), { icon: <LayersIcon size={14} /> }),
+        actionItem('Ajouter à la file d’attente', () => handleUpsertQueueItem(buildQueueDraft(context.manga.id, context.chapter.id, 'manual')), { icon: <LayersIcon size={14} /> }),
         actionItem('Ajouter la suite détectée', () => nextQueueDraft ? handleUpsertQueueItem(nextQueueDraft) : null, {
           icon: <ChevronRightIcon size={14} />,
           disabled: !nextQueueDraft
@@ -4381,6 +4442,7 @@ export default function App() {
           icon: context.category.hidden ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />,
           disabled: context.scope === 'vault'
         }),
+        actionItem('Ouvrir la corbeille', () => handleOpenCategoryTrash(context.category.id), { icon: <TrashIcon size={14} /> }),
         actionItem('Retirer cette categorie', () => handleRemoveCategory(context.category.id), {
           icon: <TrashIcon size={14} />,
           danger: true,
@@ -4683,6 +4745,46 @@ export default function App() {
   latestHandlersRef.current.resumeMangaInCurrentTab = resumeMangaInCurrentTab;
   latestHandlersRef.current.handleJobsProgress = handleBulkTrashJobProgress;
 
+  const queueDisabled = panicSession === 'panic';
+  const queueCount = queueDisabled ? 0 : readingQueueEntries.length;
+  const toggleReadingQueue = () => setReadingQueueOpen((open) => !open);
+  const queueDrawer = (
+    <ReadingQueueDrawer
+      open={readingQueueOpen}
+      items={readingQueueEntries}
+      onClose={() => setReadingQueueOpen(false)}
+      onOpenItem={openQueueItem}
+      onRemoveItem={handleRemoveQueueItem}
+      onTogglePinned={handleToggleQueuePinned}
+      onReorderItems={handleReorderQueue}
+      blocked={queueDisabled}
+    />
+  );
+  const sourcesView = activeView.screen === 'library' && activeScreen === 'sources' && webSourcesEnabled ? (
+    <Suspense fallback={<LazyPanelPlaceholder label="Chargement du centre Sources web..." />}>
+      <SourcesView
+        plugin={webSourcesPlugin}
+        section={sourcesSection}
+        categories={visibleCategories}
+        defaultCategoryId={payload?.persisted?.plugins?.lastSourceImportCategoryId || selectedCategoryId || visibleCategories[0]?.id || ''}
+        context={sourceExplorerContext}
+        recentSeries={payload?.sources?.recentSeries ?? []}
+        linkedSeries={payload?.sources?.linkedSeries ?? []}
+        initialScrollTop={activeInitialScrollTop}
+        onSectionChange={setSourcesSection}
+        onImported={async () => {
+          try {
+            await refreshWith(window.mangaAPI.bootstrap());
+          } finally {
+            window.mangaAPI.getSyncStatus().then((status) => setSyncStatus(status)).catch(() => {});
+          }
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onScrollPositionChange={handleViewScrollPositionChange}
+      />
+    </Suspense>
+  ) : null;
+
   if (interfaceMode === 'kavita') {
     const kavitaModel = {
       ui,
@@ -4715,6 +4817,7 @@ export default function App() {
       initialScrollTop: activeInitialScrollTop,
       onScrollPositionChange: handleViewScrollPositionChange,
       tabs: tabsMeta,
+      hoveredTabIds,
       activeTabId,
       workspaces: workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name })),
       activeWorkspaceId,
@@ -4729,12 +4832,17 @@ export default function App() {
         collections: allCollections
       },
       settingsOpen,
+      queueCount,
+      queueOpen: readingQueueOpen,
+      queueDisabled,
       selectionMode,
       selectedIds: selectedMangaIdSet,
       selectionHiddenCount: selectionSummary.hiddenCount,
       bulkTrashJobStatus,
       webSourcesEnabled,
+      sourcesView,
       actions: {
+        onToggleQueue: toggleReadingQueue,
         onSearchChange: setSearch,
         onSearchStateChange: setSearchState,
         onCommitSearch: handleCommitSearch,
@@ -4765,9 +4873,9 @@ export default function App() {
           options
         ),
         onReaderExit: handleReaderExit,
-        onOpenReaderChapter: async (chapterId) => {
+        onOpenReaderChapter: async (chapterId, intentKind = 'normal') => {
           await flushReaderSession();
-          replaceActiveView(buildReaderViewForChapter(currentChapterData.manga?.id, chapterId, 0, 'normal'));
+          replaceActiveView(buildReaderViewForChapter(currentChapterData.manga?.id, chapterId, 0, intentKind));
         },
         onUpdateProgress: handleKavitaProgress,
         onReaderSettingsChange: handleKavitaReaderSettings,
@@ -4788,6 +4896,7 @@ export default function App() {
         onSetPrivateFlag: handleSetPrivateFlag,
         onResetMangaProgress: handleResetProgress,
         onTrashManga: handleTrashManga,
+        onOpenCategoryTrash: handleOpenCategoryTrash,
         onToggleSelect: stableToggleSelectedManga,
         onClearSelection: clearSelection,
         onExitSelection: exitSelection,
@@ -4870,7 +4979,7 @@ export default function App() {
       <ShellErrorBoundary key={`shell-${interfaceMode}`} onError={handleShellMountError}>
         <>
           <Suspense fallback={<LazyPanelPlaceholder label="Chargement de l interface Kavita..." />}>
-            <KavitaShell model={kavitaModel} />
+            <KavitaShell model={kavitaModel}>{queueDrawer}</KavitaShell>
           </Suspense>
           {batchCollectionOpen ? (
             <BatchPickerModal
@@ -4951,27 +5060,19 @@ export default function App() {
         onCreateWorkspace={createWorkspaceFromUI}
         canCreateWorkspace={workspaces.length < MAX_WORKSPACES}
         tabs={tabsMeta}
+        hoveredTabIds={hoveredTabIds}
         activeTabId={activeTabId}
         onSelectTab={handleSelectTab}
         onCloseTab={closeTab}
         onNewTab={openNewLibraryTab}
         onContextMenu={stableOpenContextMenu}
         onReorderTabs={reorderTabs}
-        queueCount={readingQueueEntries.length}
+        queueCount={queueCount}
         queueOpen={readingQueueOpen}
-        onToggleQueue={() => setReadingQueueOpen((prev) => !prev)}
-        queueDisabled={panicSession === 'panic'}
+        onToggleQueue={toggleReadingQueue}
+        queueDisabled={queueDisabled}
       />
-      <ReadingQueueDrawer
-        open={readingQueueOpen}
-        items={readingQueueEntries}
-        onClose={() => setReadingQueueOpen(false)}
-        onOpenItem={openQueueItem}
-        onRemoveItem={handleRemoveQueueItem}
-        onTogglePinned={handleToggleQueuePinned}
-        onReorderItems={handleReorderQueue}
-        blocked={panicSession === 'panic'}
-      />
+      {queueDrawer}
       {showKavitaUpgradeBanner ? (
         <div className="v2-upgrade-banner" role="region" aria-label="Sawa v2 interface Kavita">
           <div className="v2-upgrade-banner-copy">
@@ -5232,30 +5333,7 @@ export default function App() {
               </Suspense>
             )}
 
-            {activeView.screen === 'library' && activeScreen === 'sources' && webSourcesEnabled && (
-              <Suspense fallback={<LazyPanelPlaceholder label="Chargement du centre Sources web..." />}>
-                <SourcesView
-                  plugin={webSourcesPlugin}
-                  section={sourcesSection}
-                  categories={visibleCategories}
-                  defaultCategoryId={payload?.persisted?.plugins?.lastSourceImportCategoryId || selectedCategoryId || visibleCategories[0]?.id || ''}
-                  context={sourceExplorerContext}
-                  recentSeries={payload?.sources?.recentSeries ?? []}
-                  linkedSeries={payload?.sources?.linkedSeries ?? []}
-                  initialScrollTop={activeInitialScrollTop}
-                  onSectionChange={setSourcesSection}
-                  onImported={async () => {
-                    try {
-                      await refreshWith(window.mangaAPI.bootstrap());
-                    } finally {
-                      window.mangaAPI.getSyncStatus().then((status) => setSyncStatus(status)).catch(() => {});
-                    }
-                  }}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onScrollPositionChange={handleViewScrollPositionChange}
-                />
-              </Suspense>
-            )}
+            {sourcesView}
 
             {activeView.screen === 'library' && activeScreen === 'vault' && (
               <Suspense fallback={<LazyPanelPlaceholder label="Chargement du coffre..." />}>
@@ -5406,10 +5484,11 @@ export default function App() {
               preferredFitMode={ui.readerFit}
               preferredZoom={ui.readerZoom ?? 1}
               autoHideUI={readerFocusActive || !!ui.autoHideReaderUI}
+              autoNextChapter={Boolean(ui.autoNextChapter)}
               controlsHideMs={Number(ui.readerControlsHideMs ?? 3000)}
               visualVariant={visualVariant}
               onExit={handleReaderExit}
-              onOpenChapter={(chapterId) => replaceActiveView(buildReaderViewForChapter(currentChapterData.manga.id, chapterId, 0, 'normal'))}
+              onOpenChapter={(chapterId, intentKind = 'normal') => replaceActiveView(buildReaderViewForChapter(currentChapterData.manga.id, chapterId, 0, intentKind))}
               onUpdateProgress={handleUpdateProgress}
               onAddAnnotation={handleAddAnnotation}
               onDeleteAnnotation={handleDeleteAnnotation}
