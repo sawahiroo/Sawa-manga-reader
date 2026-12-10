@@ -1,8 +1,8 @@
 # Checkpoint Foundation · 10 décembre 2026
 
-Branche locale `codex/sawa-architecture-migration`, base `12ae440`, version applicative 5.0.2. Foundation introduit les premiers modules de la migration et qualifie leur intégration dans le desktop existant. Le moteur de persistance garde son autorité actuelle. Le [registre des tâches](../roadmap/TASK_REGISTRY.md) porte l’état individuel des validations.
+Branche `codex/sawa-architecture-migration`, base `12ae440`, révision qualifiée `85cde35`, version applicative 5.0.2. Foundation introduit les premiers modules de la migration et qualifie leur intégration dans le desktop existant. Le moteur de persistance garde son autorité actuelle. Le [registre des tâches](../roadmap/TASK_REGISTRY.md) porte l’état individuel des validations.
 
-**Onze tâches sur treize sont validées.** La clôture attend l’installation NSIS complète en VM Windows et l’exécution hébergée de la CI.
+**Foundation clôturée le 10 décembre 2026 avec 13 tâches validées sur 13.** La CI hébergée a réussi sous Ubuntu et dans deux VM Windows Server 2025 jetables. [Exécution de qualification](https://github.com/sawahiroo/Sawa-manga-reader/actions/runs/48633982428)
 
 ## Livraisons et décisions
 
@@ -22,6 +22,6 @@ Le typecheck et les 417 tests passent sous Windows et Ubuntu 24.04. Playwright p
 
 Les paquets Debian amd64 sont éprouvés avec glibc 2.39 sur le système de fichiers de l’ISO Linux Mint 22.3 Cinnamon. Le paquet npm passe 12 scénarios après installation propre sous Xvfb et le paquet pnpm en passe 4 après réinstallation. La VM locale a échoué avant la session graphique. Les parcours propres au bureau et le démarrage avec la sandbox système restent à éprouver dans une session Cinnamon native.
 
-L’installation NSIS complète requiert un Windows jetable pour exercer les écritures de registre, l’élévation et le démarrage de l’application installée. Les VM Windows enregistrées sont inaccessibles sur ce poste. Le workflow GitHub Actions de PR et de lancement manuel attend un déclenchement autorisé sur le dépôt.
+Les deux VM Windows ont installé Sawa avec un répertoire personnalisé et un chemin de bibliothèque contenant des espaces. Les tests vérifient la version et les chemins inscrits dans `HKCU` ou `HKLM`, le raccourci du menu Démarrer, la présence du désinstallateur et le premier démarrage de Sawa. Le parcours machine utilise `RunAs` et le code de sortie réel du backend. GitHub désactive le dialogue UAC sur ces VM, ce qui laisse le consentement interactif hors de la campagne. [Droits des VM GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#administrative-privileges)
 
-Les autres domaines IPC et la prise en charge de nouveaux formats suivront les lots dépendants. Les [risques](../roadmap/RISKS.md) et les [prochaines tâches](../roadmap/NEXT_STEPS.md) indiquent les vérifications restantes et les critères avant Data & Profiles.
+Les autres domaines IPC et la prise en charge de nouveaux formats suivront les lots dépendants. La prochaine phase commence par le schéma canonique et la sauvegarde de migration. [Risques](../roadmap/RISKS.md) [Prochaines tâches](../roadmap/NEXT_STEPS.md)

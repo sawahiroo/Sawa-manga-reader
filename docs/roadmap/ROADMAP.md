@@ -18,4 +18,4 @@ Priorités initiales · les correctifs de sécurité des archives et les barriè
 
 Les numéros de version seront arrêtés selon la stratégie de versionnement existante et le contenu réellement validé. État courant dans [PROGRESS](PROGRESS.md), travaux reportés dans [DEFERRED_FEATURES](DEFERRED_FEATURES.md).
 
-Le [checkpoint Foundation](../audit/PHASE_1_CHECKPOINT.md) consigne les preuves prises sur Electron 45 et les vérifications de clôture.
+Foundation est clôturée depuis le 10 décembre 2026. Le [checkpoint Foundation](../audit/PHASE_1_CHECKPOINT.md) consigne la qualification d’Electron 45, des deux modes d’installation Windows et de la CI hébergée.

@@ -1,5 +1,11 @@
 # Journal des sessions
 
+## 10 décembre 2026 · Clôture Foundation en CI
+
+La branche `codex/sawa-architecture-migration` a été poussée sur autorisation. Les premiers passages ont identifié les alias de chemins Windows dans les fixtures, une recherche du compilateur spécifique au cache local, la perte des valeurs NSIS avec espaces et une fin d’installation machine sans écritures dans le registre. La fixture utilise la résolution native, le wrapper reprend le compilateur du backend, NSIS lit les arguments Windows parsés et l’assistant attend le résultat réel du processus élevé.
+
+La révision `85cde35` passe les trois jobs hébergés avec 418 tests par job. Les deux VM Windows Server 2025 passent chacune le smoke de l’assistant et l’installation complète. Le test vérifie l’exécutable installé, le registre à la portée attendue, les chemins personnalisés, le raccourci et le démarrage de Sawa. Le registre de phase est à 13/13. [CI hébergée](https://github.com/sawahiroo/Sawa-manga-reader/actions/runs/48633982428)
+
 ## 10 décembre 2026 · Qualification de Foundation
 
 Reprise sur `codex/sawa-architecture-migration` à partir de `12ae440`. Le nouveau runtime est intégré. L’assistant utilise la garde IPC commune, et le module média revérifie les autorisations après la lecture asynchrone d’un PDF. Typecheck et 417 tests réussis sous Windows et Ubuntu 24.04. La suite Electron de reprise passe 36 scénarios, dont l’assistant empaqueté. Elle laisse les deux tests spécifiques au paquet à leur campagne dédiée. Les 12 parcours Windows empaquetés réussissent lors de la campagne du 9 décembre.

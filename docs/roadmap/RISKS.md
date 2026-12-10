@@ -12,4 +12,4 @@
 | R-08 | Index OCR ou état des tâches purgé comme un cache ordinaire | Haute | DATA-004, export/contrôle de ce qui est durable et coût de reconstruction |
 | R-09 | Services tiers variables, quotas et restrictions d’authentification | Haute | PRV-001, TRK-002, fixtures et canaris indépendants |
 | R-10 | Saturation disque, mémoire ou GPU en arrière-plan | Haute | JOB-001 limite le parallélisme et préserve la priorité lecture. NAT-002 et VIS-002 traitent les charges natives et GPU |
-| R-11 | Installations ou élévations Windows sur un profil existant | Haute | SEC-005 requiert une VM Windows jetable pour la campagne NSIS et UAC |
+| R-11 | Consentement UAC et mises à niveau NSIS sur un poste existant | Normale | SEC-005 valide les installations propres utilisateur et machine sur des VM Windows jetables. Les VM hébergées désactivent la demande de consentement UAC |

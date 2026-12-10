@@ -25,4 +25,4 @@ Après mise à jour de `fast-xml-parser` en 5.12.1 et de Sharp en 0.35.6, `npm a
 
 L’application et l’assistant passent à Electron 45.7.0. La version majeure 45 est dans la fenêtre de support. better-sqlite3 13.2.0 est reconstruit lors du packaging. La génération Linux utilise une base Ubuntu 24.04 pour la compatibilité avec Mint 22.3. [Calendrier Electron](https://releases.electronjs.org/schedule)
 
-Les deux audits de production retournent zéro vulnérabilité signalée au moment de la mesure. L’audit de l’outillage racine passe de 45 paquets signalés à 12, dont 11 modérés et un élevé. L’assistant déclare ses dépendances d’espace disque et d’élévation dans son propre manifeste.
+Les deux audits de production retournent zéro vulnérabilité signalée au moment de la mesure. L’audit de l’outillage racine passe de 45 paquets signalés à 12, dont 11 modérés et un élevé. L’assistant déclare sa dépendance de contrôle de l’espace disque dans son manifeste. L’élévation Windows utilise PowerShell et renvoie le code de sortie du backend NSIS.

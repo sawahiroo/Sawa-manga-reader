@@ -54,3 +54,16 @@ Essai avec Electron 45.7.0, better-sqlite3 13.2.0 et electron-builder 26.18.0. T
 Paquet Debian npm amd64 [de qualification](../../release/sawa-phase1-qa/linux/Sawa-5.0.2-amd64.deb), version interne 5.0.2, SHA-256 `e8231e35218f4d0605d96c1692dc3025a418ec534547ee9ecf8f1e61482f36bd`. Paquet Debian pnpm amd64 de la même version, SHA-256 `6fc0f59416ee47f7c5460ddcd944bb8cdb0318a1108478fd329801711f91b3d4`. Ces paquets incluent la ressource Suwayomi présente dans le cache autorisé de build.
 
 [Installateur Windows 5.0.2 de qualification](../../release/sawa-phase1-qa/windows/Sawa-Setup-5.0.2.exe), SHA-256 `56e1206be9ac77b199ec7a47bc4829488a79c4a8ad4aa425e1ddf9e57efd54ca`. L’exécutable de qualification est non signé. Les [journaux locaux](../../release/sawa-phase1-qa/logs/) contiennent les sorties des commandes.
+
+## CI hébergée et installation Windows · 10 décembre 2026
+
+Révision `85cde35`. Trois jobs réussis. Chaque job passe le typecheck, 418 tests Vitest et l’audit de production avec zéro avis signalé. Ubuntu 24.04 construit le Debian amd64. Les deux VM jetables Windows Server 2025 construisent le desktop et l’assistant NSIS. [Exécution GitHub Actions](https://github.com/sawahiroo/Sawa-manga-reader/actions/runs/48633982428)
+
+| Portée | Vérification |
+| --- | --- |
+| Utilisateur | Deux scénarios réussis. Assistant sandboxé, installation en dossier personnalisé, registre `HKCU`, chemin de bibliothèque avec espaces, raccourci du menu Démarrer, désinstallateur présent et premier lancement avec bootstrap v7. [Job utilisateur](https://github.com/sawahiroo/Sawa-manga-reader/actions/runs/48633982428/job/149465197609) |
+| Machine | Deux scénarios réussis. Même parcours via `RunAs` en dossier personnalisé sous Program Files, registre `HKLM` et menu Démarrer commun. [Job machine](https://github.com/sawahiroo/Sawa-manga-reader/actions/runs/48633982428/job/149465197379) |
+
+Les runners Windows sont administrateurs et leur dialogue UAC est désactivé. Les preuves couvrent le lancement `RunAs`, les écritures machine et la propagation de l’échec. La demande interactive de consentement et la mise à niveau d’une installation Windows existante restent en dehors de cette campagne. [Droits des VM GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#administrative-privileges)
+
+L’[installateur local reconstruit](../../release/sawa-phase1-qa/windows-85cde35/Sawa-Setup-5.0.2.exe) part de la même révision et inclut le JAR Suwayomi du cache autorisé. Son assistant passe le smoke local. SHA-256 `1ce0759f24ddbfe64a7567fa44572018d3883f5f150e481c6b439f919c9318b3`.

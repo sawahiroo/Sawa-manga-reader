@@ -22,10 +22,10 @@ Cocher une tâche après satisfaction de ses critères dans le [registre des tâ
 - [x] ARC-003 — Contrats typés et schémas de validation
 - [x] ARC-004 — Extraire les contrôleurs et services du main
 - [x] ARC-005 — Décomposer les interfaces et paramètres
-- [ ] ARC-006 — CI et builds reproductibles
+- [x] ARC-006 — CI et builds reproductibles
 - [x] QA-001 — Chemins historiques et vérifications multiplateformes
 - [x] JOB-001 — Priorités et ressources du gestionnaire de tâches
-- [ ] SEC-005 — Durcir l’assistant Windows distinct
+- [x] SEC-005 — Durcir l’assistant Windows distinct
 
 ## Phase 2 — Data & Profiles
 

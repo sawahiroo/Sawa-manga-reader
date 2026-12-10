@@ -3,6 +3,8 @@
 ## 10 décembre 2026
 
 - La CI qualifie l’installation NSIS depuis le contenu du wrapper dans deux VM Windows hébergées distinctes. Les parcours utilisateur et machine vérifient le registre, les raccourcis et le démarrage du programme installé.
+- Le wrapper sélectionne le compilateur NSIS à travers electron-builder. Le backend conserve les chemins contenant des espaces et l’assistant utilise le résultat du processus élevé. Le mode Electron affiche un échec si le backend échoue.
+- La CI Windows et Ubuntu valide `85cde35`. Foundation atteint 13 tâches validées sur 13. [Exécution de clôture](https://github.com/sawahiroo/Sawa-manga-reader/actions/runs/48633982428)
 
 ## 9 décembre 2026
 
