@@ -33,25 +33,18 @@ jobs:
       - run: npm ci
       - run: npm exec --no -- install-electron
       - run: npm run typecheck
-      - name: Inspect the Windows test filesystem
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          node -e "const fs=require('node:fs');const os=require('node:os');const p=require('node:path');(async()=>{const tmp=os.tmpdir();const root=fs.mkdtempSync(p.join(fs.realpathSync(tmp),'sawa-fs-'));const folder=p.join(root,'fixture');fs.mkdirSync(folder);for(const candidate of [tmp,root,folder]){console.log(JSON.stringify({candidate,sync:fs.realpathSync(candidate),native:fs.realpathSync.native(candidate),async:await fs.promises.realpath(candidate),link:(await fs.promises.lstat(candidate)).isSymbolicLink()}));}})()"
       - run: npm test
-        id: unit
       - run: npm audit --omit=dev
       - name: Build Windows desktop
         if: runner.os == 'Windows'
         run: npm run pack:dir -- --publish never
       - name: Build the Windows setup wizard
-        if: runner.os == 'Windows' && !cancelled() && steps.unit.outcome != 'skipped'
-        id: wizard
+        if: runner.os == 'Windows'
         env:
           SAWA_INSTALLER_OUTPUT: ${{ runner.temp }}\sawa
         run: node scripts/build-installer.mjs
       - name: Install Sawa on the disposable Windows VM
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && !cancelled() && steps.wizard.outcome == 'success'
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         env:
           SAWA_NSIS_INSTALL_SCOPE: ${{ matrix.install_scope }}
         shell: pwsh

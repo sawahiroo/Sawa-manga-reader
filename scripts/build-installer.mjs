@@ -7,11 +7,15 @@
 // The output of Stage A is consumed by Stage B as `extraResources/backend/`.
 // The output of Stage B is consumed by Stage C as the bundle to wrap.
 
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import os from 'node:os';
+
+const require = createRequire(import.meta.url);
+const requireFromBuilder = createRequire(require.resolve('electron-builder/package.json'));
+const { getMakeNsisPath } = requireFromBuilder('app-builder-lib/out/toolsets/windows.js');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -120,43 +124,10 @@ function stageB(backendExe) {
   return out;
 }
 
-function findMakensis() {
-  const home =
-    process.env.LOCALAPPDATA ||
-    path.join(process.env.USERPROFILE || os.homedir(), 'AppData', 'Local');
-  const ebCache = path.join(home, 'electron-builder', 'Cache', 'nsis');
-  if (!fs.existsSync(ebCache)) return null;
-  // Prefer the latest nsis-X.Y/Bin/makensis.exe — explicitly excluding
-  // the `nsis-resources-*` companion dirs which only contain include files.
-  const versions = fs
-    .readdirSync(ebCache, { withFileTypes: true })
-    .filter(
-      (d) =>
-        d.isDirectory() &&
-        /^nsis-\d/i.test(d.name) &&
-        !/^nsis-resources/i.test(d.name)
-    )
-    .map((d) => d.name)
-    .sort()
-    .reverse();
-  for (const v of versions) {
-    const candidate = path.join(ebCache, v, 'Bin', 'makensis.exe');
-    if (exists(candidate)) return candidate;
-    const candidate2 = path.join(ebCache, v, 'makensis.exe');
-    if (exists(candidate2)) return candidate2;
-  }
-  return null;
-}
-
-function stageC(uiUnpacked) {
+async function stageC(uiUnpacked) {
   console.log('\n=== Stage C — NSIS wrapper ===');
-  const makensis = findMakensis();
-  if (!makensis) {
-    throw new Error(
-      'Stage C failed: makensis.exe not found in electron-builder cache. ' +
-        'Run any electron-builder NSIS build at least once to populate it.'
-    );
-  }
+  // Resolve the same compiler and cache configuration as the backend build.
+  const { path: makensis, env } = await getMakeNsisPath();
   console.log(`Using makensis: ${makensis}`);
 
   const wrapperNsi = path.join(REPO_ROOT, 'installer', 'build', 'sfx-wrapper.nsi');
@@ -165,17 +136,17 @@ function stageC(uiUnpacked) {
     INSTALLER_OUTPUT,
     `Sawa-Setup-${VERSION}.exe`
   );
-  // /D defines must be quoted to handle paths with spaces.
   const defines = [
     `/DPAYLOAD_DIR=${uiUnpacked}`,
     `/DOUTPUT_FILE=${outFile}`,
     `/DPRODUCT_VERSION=${VERSION}`,
     `/DICON_FILE=${iconFile}`,
   ];
-  // makensis.exe accepts /D switches; on Windows we can pass them positionally
-  // but each must be one argument. We use spawnSync via execSync's quoting.
-  const cmd = `"${makensis}" /V2 ${defines.map((d) => `"${d}"`).join(' ')} "${wrapperNsi}"`;
-  run(cmd);
+  execFileSync(makensis, ['/V2', ...defines, wrapperNsi], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, ...env },
+    stdio: 'inherit'
+  });
 
   if (!exists(outFile)) {
     throw new Error('Stage C failed: makensis did not produce the output file');
@@ -187,7 +158,7 @@ function stageC(uiUnpacked) {
 try {
   const backendExe = stageA();
   const uiUnpacked = stageB(backendExe);
-  const sfxExe = stageC(uiUnpacked);
+  const sfxExe = await stageC(uiUnpacked);
   console.log('\n=== Done ===');
   console.log(`Output: ${sfxExe}`);
 } catch (err) {
