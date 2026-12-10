@@ -6,8 +6,7 @@
   "description": "Sawa Manga Library — Setup",
   "author": "Sawahiro",
   "dependencies": {
-    "check-disk-space": "3.4.0",
-    "sudo-prompt": "9.2.1"
+    "check-disk-space": "3.4.0"
   },
   "devDependencies": {
     "electron": "45.7.0"

@@ -44,6 +44,34 @@ describe('nsisRunner', () => {
     }
   });
 
+  it('reports a cancelled machine install without emitting success', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-runner-elevation-'));
+    const backendPath = path.join(directory, 'backend.exe');
+    fs.writeFileSync(backendPath, '');
+    const onError = vi.fn();
+    const onDone = vi.fn();
+    try {
+      const result = await start({
+        backendPath,
+        scope: 'allUsers',
+        logPath: path.win32.normalize(path.join(directory, 'setup.log'))
+      }, { onError, onDone }, {
+        tailLog: () => () => {},
+        runElevated: async () => {
+          throw Object.assign(new Error('Cancelled'), { code: 1223 });
+        }
+      });
+      expect(result.started).toBe(false);
+      expect(onError).toHaveBeenCalledWith({ kind: 'permissions', code: 1223, message: 'Cancelled' });
+      expect(onDone).not.toHaveBeenCalled();
+    } finally {
+      fs.unlinkSync(backendPath);
+      const logPath = path.win32.normalize(path.join(directory, 'setup.log'));
+      if (fs.existsSync(logPath)) fs.unlinkSync(logPath);
+      fs.rmdirSync(directory);
+    }
+  });
+
   it('passes normalized log, scope and ui bundle args to the backend', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-runner-'));
     const backendPath = path.join(tempDir, 'installer-backend.exe');

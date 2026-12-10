@@ -1,71 +1,49 @@
-// UAC elevation helper. Wraps `sudo-prompt` with a sane fallback to the
-// non-elevated spawn used in dev. In packaged builds sudo-prompt is required
-// — at install click we re-spawn the silent NSIS backend with admin
-// privileges so file/registry/symlink writes succeed.
+const { execFile } = require('node:child_process');
+const path = require('node:path');
 
-const { spawn } = require('child_process');
+const elevateCommand = [
+  "$ErrorActionPreference = 'Stop'",
+  'try {',
+  '  $options = @{ FilePath = $env:SAWA_ELEVATED_EXE; Verb = "RunAs"; Wait = $true; PassThru = $true; WindowStyle = "Hidden" }',
+  '  if ($env:SAWA_ELEVATED_ARGS) { $options.ArgumentList = $env:SAWA_ELEVATED_ARGS }',
+  '  $process = Start-Process @options',
+  '  exit $process.ExitCode',
+  '} catch {',
+  '  [Console]::Error.WriteLine($_.Exception.Message)',
+  '  $cause = $_.Exception',
+  '  while ($cause -and $cause -isnot [System.ComponentModel.Win32Exception]) { $cause = $cause.InnerException }',
+  '  if ($cause) { exit $cause.NativeErrorCode }',
+  '  exit 1',
+  '}'
+].join('\n');
 
-let sudoPrompt = null;
-try {
-  // eslint-disable-next-line global-require
-  sudoPrompt = require('sudo-prompt');
-} catch (_err) {
-  // dev mode — fall back to plain spawn
+function quoteArgument(argument) {
+  const value = String(argument);
+  if (value && !/[\s"]/.test(value)) return value;
+  const escaped = value.replace(/(\\*)"/g, (_match, slashes) => slashes.repeat(2) + '\\"')
+    .replace(/\\+$/g, (slashes) => slashes.repeat(2));
+  return '"' + escaped + '"';
 }
 
-function escapeArg(arg) {
-  if (typeof arg !== 'string') return String(arg);
-  if (!/[\s"]/.test(arg)) return arg;
-  return `"${arg.replace(/"/g, '\\"')}"`;
-}
-
-/**
- * Run an executable with admin privileges. Returns a Promise that resolves
- * once the elevated process finishes (or rejects on UAC refusal).
- *   exe: absolute path to the executable
- *   args: array of CLI arguments
- *   opts: { name, icns, env }
- */
 function runElevated(exe, args = [], opts = {}) {
+  const env = { ...process.env, ...opts.env };
+  let command = exe;
+  let commandArgs = args;
+  if (process.platform === 'win32') {
+    command = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    commandArgs = ['-NoProfile', '-NonInteractive', '-Command', elevateCommand];
+    env.SAWA_ELEVATED_EXE = exe;
+    env.SAWA_ELEVATED_ARGS = args.map(quoteArgument).join(' ');
+  }
   return new Promise((resolve, reject) => {
-    if (sudoPrompt && process.platform === 'win32') {
-      const cmd =
-        escapeArg(exe) + (args.length ? ' ' + args.map(escapeArg).join(' ') : '');
-      sudoPrompt.exec(
-        cmd,
-        { name: opts.name || 'Sawa Manga Library Setup' },
-        (err, stdout, stderr) => {
-          if (err) return reject(err);
-          resolve({ stdout, stderr, code: 0 });
-        }
-      );
-      return;
-    }
-    // Dev fallback: plain spawn (no UAC). Useful for testing on a writable
-    // install path like %LOCALAPPDATA%\Programs\Sawa.
-    const child = spawn(exe, args, {
-      windowsHide: true,
-      env: { ...process.env, ...(opts.env || {}) },
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (d) => {
-      stdout += d.toString();
-    });
-    child.stderr.on('data', (d) => {
-      stderr += d.toString();
-    });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) resolve({ stdout, stderr, code });
-      else
-        reject(
-          Object.assign(new Error(`Process exited with code ${code}`), {
-            code,
-            stdout,
-            stderr,
-          })
-        );
+    execFile(command, commandArgs, { windowsHide: true, env }, (error, stdout, stderr) => {
+      if (error) {
+        error.stdout = stdout;
+        error.stderr = stderr;
+        reject(error);
+      } else {
+        resolve({ stdout, stderr, code: 0 });
+      }
     });
   });
 }

@@ -135,10 +135,7 @@ export function InstallingPage({ state, dispatch }) {
     });
 
     (async () => {
-      const res = await installerAPI.startInstall(opts);
-
-      // Dev/browser fallback: play the mock script.
-      if (!res || res.started === false) {
+      if (!installerAPI.isElectron) {
         let i = 0;
         const tick = () => {
           if (i >= MOCK_SCRIPT.length) {
@@ -153,6 +150,14 @@ export function InstallingPage({ state, dispatch }) {
         };
         const t = setTimeout(tick, 400);
         return () => clearTimeout(t);
+      }
+      try {
+        const result = await installerAPI.startInstall(opts);
+        if (!result?.started) {
+          setError((current) => current || { kind: 'backend', message: "Le programme d’installation n’a pas démarré." });
+        }
+      } catch (failure) {
+        setError({ kind: 'backend', message: String(failure?.message || failure) });
       }
       return undefined;
     })();

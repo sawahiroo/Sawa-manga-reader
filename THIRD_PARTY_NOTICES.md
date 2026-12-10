@@ -31,7 +31,6 @@ This project includes or integrates with third-party open-source software. Packa
 - Electron Builder: Windows package generation.
 - TypeScript: static checking for the modules being migrated.
 - 7zip-bin: archive tooling used by installer build flows.
-- sudo-prompt: elevation helper for installer flows when needed.
 - check-disk-space: installer disk-space checks.
 - concurrently, cross-env and wait-on: development scripts.
 

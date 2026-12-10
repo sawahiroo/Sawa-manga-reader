@@ -121,7 +121,7 @@ afterEach(() => {
   delete require.cache[storagePath];
   delete require.cache[suwayomiRuntimePath];
   while (tempDirs.length) {
-    fs.rmSync(tempDirs.pop(), { recursive: true, force: true });
+    fs.rmSync(tempDirs.pop(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
