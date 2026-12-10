@@ -470,7 +470,9 @@ Sawa utilise ou intègre notamment:
 - Electron;
 - React et React DOM;
 - Vite;
+- TypeScript;
 - SQLite et better-sqlite3;
+- Sharp et libvips;
 - PDF.js;
 - TanStack Virtual;
 - dnd-kit;

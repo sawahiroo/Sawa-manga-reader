@@ -5,10 +5,15 @@
   "homepage": "https://github.com/tsukihiro-nomel/Sawa-manga-reader",
   "main": "electron/main.cjs",
   "type": "module",
+  "workspaces": [
+    "installer",
+    "packages/*"
+  ],
   "scripts": {
     "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "start": "npm run dev",
     "build:web": "vite build",
+    "typecheck": "tsc --project tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build:web && playwright test --config=playwright.electron.config.js",
@@ -28,30 +33,29 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@tanstack/react-virtual": "^3.13.2",
-    "better-sqlite3": "^11.8.1",
+    "better-sqlite3": "13.2.0",
     "chokidar": "^4.0.1",
-    "fast-xml-parser": "^5.9.3",
+    "fast-xml-parser": "^5.12.1",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-pro-sidebar": "^1.1.0",
-    "sharp": "^0.34.4",
+    "sharp": "^0.35.6",
     "yauzl": "^3.1.3",
     "yazl": "^3.3.1"
   },
   "devDependencies": {
     "@playwright/test": "1.61.0",
-    "@vitejs/plugin-react": "^4.3.1",
+    "@vitejs/plugin-react": "6.3.1",
     "7zip-bin": "^5.2.0",
-    "check-disk-space": "^3.4.0",
-    "concurrently": "^9.0.1",
+    "concurrently": "10.1.0",
     "cross-env": "^7.0.3",
-    "electron": "^30.0.0",
-    "electron-builder": "^24.13.3",
-    "sudo-prompt": "^9.2.1",
-    "vite": "^5.4.10",
-    "vitest": "^2.1.8",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vitest": "5.1.2",
     "wait-on": "^8.0.1"
   },
   "build": {
@@ -64,6 +68,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "packages/contracts/**/*.cjs",
       "package.json"
     ],
     "extraResources": [
@@ -98,7 +103,9 @@
       "createStartMenuShortcut": true
     },
     "linux": {
-      "target": ["deb"],
+      "target": [
+        "deb"
+      ],
       "icon": "build/icon.png",
       "category": "Graphics;Viewer",
       "executableName": "sawa-manga-library"

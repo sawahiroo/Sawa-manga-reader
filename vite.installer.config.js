@@ -7,13 +7,14 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { desktopCsp } from './scripts/desktop-csp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: path.join(__dirname, 'installer/ui'),
   base: './',
-  plugins: [react()],
+  plugins: [desktopCsp(), react()],
   build: {
     outDir: path.join(__dirname, 'installer/dist-ui'),
     emptyOutDir: true,

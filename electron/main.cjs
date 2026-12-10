@@ -10,7 +10,7 @@ const {
   BrowserWindow,
   clipboard,
   dialog,
-  ipcMain,
+  ipcMain: electronIpcMain,
   Menu,
   nativeImage,
   nativeTheme,
@@ -21,6 +21,10 @@ const {
   utilityProcess
 } = require('electron');
 const { pathToFileURL } = require('url');
+const { createRendererBoundary } = require('./ipc/rendererBoundary.cjs');
+const { createMediaPolicy } = require('./services/mediaPolicy.cjs');
+const { registerMediaHandlers } = require('./ipc/mediaHandlers.cjs');
+const { registerMediaProtocol } = require('./ipc/mediaProtocol.cjs');
 
 const {
   loadState,
@@ -147,10 +151,7 @@ const {
   shutdownHeavyIoWorkers
 } = require('./services/heavyIoClient.cjs');
 const {
-  MAX_PDF_BYTES,
-  readAllowedPdfBuffer,
-  resolveAllowedPdfPath,
-  resolveRealPathWithinRoots
+  MAX_PDF_BYTES
 } = require('./services/mediaFileAccess.cjs');
 const {
   clearShutdownMarker,
@@ -296,6 +297,13 @@ function extractDominantColors(imgBuffer) {
 
 let mainWindow = null;
 let splashWindow = null;
+const desktopEntryUrl = (!app.isPackaged && process.env.VITE_DEV_SERVER_URL)
+  || pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href;
+const { ipc: ipcMain, protectWindow: protectMainWindow } = createRendererBoundary({
+  ipcMain: electronIpcMain,
+  getContents: () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
+  entryUrl: desktopEntryUrl
+});
 let splashFailSafeTimer = null;
 const watcher = new LibraryWatcher();
 let lastScanTime = 0;
@@ -336,7 +344,6 @@ let sessionFlushSequence = 0;
 const sessionFlushWaiters = new Map();
 const safeModeEnabled = process.argv.includes('--sawa-safe-mode');
 const safeModeSnapshot = safeModeEnabled ? readLastValidSnapshot(getUserDataPath()) : null;
-const mediaFailureLastReported = new Map();
 if (safeModeSnapshot?.state) {
   activateRuntimeStateOverride(safeModeSnapshot.state, { readOnly: true });
 }
@@ -1127,55 +1134,22 @@ protocol.registerSchemesAsPrivileged([
   }
 ]);
 
+const mediaPolicy = createMediaPolicy({
+  getState: loadState,
+  getLibrary: () => rawLibrarySnapshot || readLibrarySnapshot(),
+  getManagedCoverDir,
+  getUserDataPath,
+  isVaultLocked
+});
+
 function registerLocalAssetProtocol() {
-  protocol.handle('manga', async (request) => {
-    try {
-      const url = new URL(request.url);
-      if (url.hostname === 'local') {
-        const encodedPath = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
-        const filePath = decodeURIComponent(encodedPath);
-        const thumbnailResponse = await createThumbnailAssetResponse(filePath, url);
-        if (thumbnailResponse) return thumbnailResponse;
-        return net.fetch(pathToFileURL(filePath).toString());
-      }
-
-      if (url.hostname === 'cbz') {
-        const encodedPath = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
-        const archivePath = decodeURIComponent(encodedPath);
-        const entryName = url.searchParams.get('entry');
-        if (!archivePath || !entryName) {
-          return new Response('Missing CBZ asset parameters', { status: 400 });
-        }
-        if (url.searchParams.get('thumbnail') === '1') {
-          const cachedEntryPath = await ensureCbzEntryCached(archivePath, entryName);
-          if (cachedEntryPath) {
-            const thumbnailResponse = await createThumbnailAssetResponse(cachedEntryPath, url);
-            if (thumbnailResponse) return thumbnailResponse;
-          }
-        }
-        return createCbzAssetResponse(archivePath, entryName);
-      }
-
-      if (url.hostname === 'remote') {
-        const encodedUrl = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
-        const remoteUrl = decodeURIComponent(encodedUrl);
-        const targetUrl = new URL(remoteUrl);
-        if (!['http:', 'https:'].includes(targetUrl.protocol)) {
-          return new Response('Unsupported remote protocol', { status: 400 });
-        }
-        return net.fetch(targetUrl.toString(), {
-          headers: {
-            Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-            'User-Agent': 'Sawa Manga Library/5.0.1',
-            Referer: `${targetUrl.protocol}//${targetUrl.host}/`
-          }
-        });
-      }
-
-      return new Response('Not found', { status: 404 });
-    } catch (error) {
-      return new Response('Unable to load local asset', { status: 500 });
-    }
+  registerMediaProtocol(protocol, {
+    policy: mediaPolicy,
+    fetchMedia: (url, options) => net.fetch(url, options),
+    thumbnail: createThumbnailAssetResponse,
+    openArchive: createCbzAssetResponse,
+    cacheArchive: ensureCbzEntryCached,
+    userAgent: `Sawa Manga Library/${app.getVersion()}`
   });
 }
 
@@ -1333,19 +1307,16 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
   Menu.setApplicationMenu(null);
   mainWindow.setMenuBarVisibility(false);
+  protectMainWindow(mainWindow.webContents);
   installTextContextMenu(mainWindow.webContents, Menu, () => mainWindow);
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  }
+  mainWindow.loadURL(desktopEntryUrl);
 
   mainWindow.webContents.once('did-finish-load', () => {
     ensureMainWindowVisible();
@@ -2966,44 +2937,17 @@ ipcMain.handle('app:copyDiagnostics', async (_event, input = {}) => {
   return { ok: true };
 });
 
-function resolveAllowedMediaPath(filePath) {
-  const roots = [
-    getUserDataPath(),
-    ...loadState().categories.map((category) => category.path)
-  ];
-  return resolveRealPathWithinRoots(filePath, roots);
-}
-
-ipcMain.handle('media:openSource', async (_event, filePath) => {
-  const resolved = resolveAllowedMediaPath(filePath);
-  if (!resolved) return { ok: false, error: 'Chemin media refuse ou introuvable.' };
-  const error = await shell.openPath(resolved);
-  return error ? { ok: false, error } : { ok: true };
-});
-
-ipcMain.handle('media:reportFailure', async (_event, input = {}) => {
-  const resolved = resolveAllowedMediaPath(input?.filePath);
-  if (!resolved) return { ok: false, error: 'Chemin media refuse ou introuvable.' };
-  const entry = {
-    recordedAt: new Date().toISOString(),
-    kind: ['pdf', 'image'].includes(String(input?.kind)) ? String(input.kind) : 'image',
-    pageNumber: Math.max(1, Math.min(100000, Number(input?.pageNumber) || 1)),
-    code: String(input?.code || 'render-failed').replace(/[^a-z0-9_.-]/gi, '').slice(0, 60),
-    fileName: path.basename(resolved)
-  };
-  const rateKey = `${entry.kind}:${resolved}:${entry.pageNumber}:${entry.code}`;
-  const now = Date.now();
-  if ((now - Number(mediaFailureLastReported.get(rateKey) || 0)) < 10_000) {
-    return { ok: true, rateLimited: true };
-  }
-  mediaFailureLastReported.set(rateKey, now);
-  const logPath = path.join(getDiagnosticDir(getUserDataPath()), 'media-failures.jsonl');
-  if (fs.existsSync(logPath) && fs.statSync(logPath).size > 1024 * 1024) {
-    fs.rmSync(`${logPath}.1`, { force: true });
-    fs.renameSync(logPath, `${logPath}.1`);
-  }
-  fs.appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
-  return { ok: true };
+registerMediaHandlers(ipcMain, {
+  policy: mediaPolicy,
+  shell,
+  loadState,
+  updateState,
+  getChapterPages,
+  isPdfFile,
+  readPdfPageCount,
+  getLogDir: () => getDiagnosticDir(getUserDataPath()),
+  recordMeasurement,
+  measureSync
 });
 
 ipcMain.handle('app:bootstrap', async () => {
@@ -3628,64 +3572,6 @@ ipcMain.handle('library:toggleCategoryHidden', async (_event, categoryId) => {
     return state;
   });
   return buildInteractivePayload();
-});
-
-ipcMain.handle('library:getChapterPages', async (_event, chapterPath) => {
-  try {
-    if (isPdfFile(chapterPath)) {
-      const roots = [
-        getUserDataPath(),
-        ...loadState().categories.map((category) => category.path)
-      ];
-      const allowedPdf = resolveAllowedPdfPath(chapterPath, { roots });
-      if (!allowedPdf) return [];
-      const pageCount = await readPdfPageCount(allowedPdf.resolvedPath, {
-        maxBytes: MAX_PDF_BYTES
-      });
-      if (pageCount > 0) {
-        updateState((state) => {
-          state.pdfMeta = state.pdfMeta || {};
-          state.pdfMeta[chapterPath] = {
-            ...(state.pdfMeta?.[chapterPath] || {}),
-            pageCount,
-            validatedAt: new Date().toISOString()
-          };
-          return state;
-        });
-      }
-    }
-    return getChapterPages(chapterPath, loadState());
-  } catch (error) {
-    return [];
-  }
-});
-
-
-ipcMain.handle('library:readPdfData', async (_event, filePath) => {
-  try {
-    const roots = [
-      getUserDataPath(),
-      ...loadState().categories.map((category) => category.path)
-    ];
-    const readStartedAt = Date.now();
-    const result = await readAllowedPdfBuffer(filePath, { roots });
-    if (!result) return null;
-    const { buffer, resolvedPath } = result;
-    recordMeasurement('media.pdf.readFile', Date.now() - readStartedAt, {
-      filePath: resolvedPath,
-      fileBytes: buffer.length
-    });
-    const base64 = measureSync('media.pdf.encodeBase64', () => buffer.toString('base64'), {
-      fileBytes: buffer.length
-    });
-    recordMeasurement('media.pdf.readDataPayload', 0, {
-      fileBytes: buffer.length,
-      base64Bytes: Buffer.byteLength(base64, 'utf8')
-    });
-    return { base64 };
-  } catch (error) {
-    return null;
-  }
 });
 
 async function resolveCoverManagerManga(mangaId) {

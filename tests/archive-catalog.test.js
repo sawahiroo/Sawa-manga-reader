@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 
 const {
   listCbzImageEntriesSync,
+  loadComicInfoForSource,
   loadComicInfoForSourceSync
 } = require('../electron/services/archive.cjs');
 
@@ -78,13 +79,13 @@ function makeStoredZip(entries) {
   return Buffer.concat([...localParts, centralDirectory, eocd]);
 }
 
-function writeCbzFixture() {
+function writeCbzFixture(comicInfo = '<ComicInfo><Series>Fast Manga</Series><Title>Chapter 1</Title></ComicInfo>') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-cbz-'));
   tempDirs.push(root);
   const cbzPath = path.join(root, 'Chapter 01.cbz');
   fs.writeFileSync(cbzPath, makeStoredZip([
     { name: '002.png', data: 'two' },
-    { name: 'ComicInfo.xml', data: '<ComicInfo><Series>Fast Manga</Series><Title>Chapter 1</Title></ComicInfo>' },
+    { name: 'ComicInfo.xml', data: comicInfo },
     { name: '001.jpg', data: 'one' }
   ]));
   return cbzPath;
@@ -116,5 +117,18 @@ describe('CBZ archive catalog', () => {
     } finally {
       fs.readFileSync = originalReadFileSync;
     }
+  });
+
+  it('skips oversized ComicInfo files without discarding the chapter images', async () => {
+    const comicInfo = `<ComicInfo><Title>${'A'.repeat(4 * 1024 * 1024)}</Title></ComicInfo>`;
+    const cbzPath = writeCbzFixture(comicInfo);
+    const sourcePath = path.join(path.dirname(cbzPath), 'Chapter 02');
+    fs.mkdirSync(sourcePath);
+    fs.writeFileSync(path.join(sourcePath, 'ComicInfo.xml'), comicInfo);
+
+    expect(listCbzImageEntriesSync(cbzPath)).toEqual(['001.jpg', '002.png']);
+    expect(loadComicInfoForSourceSync(cbzPath)).toBeNull();
+    expect(loadComicInfoForSourceSync(sourcePath)).toBeNull();
+    await expect(loadComicInfoForSource(cbzPath)).resolves.toBeNull();
   });
 });

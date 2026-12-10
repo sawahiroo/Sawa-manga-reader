@@ -193,7 +193,8 @@ describe('persistent scroll positions', () => {
     expect(kavita).toContain('onAuxClick');
     expect(app).toMatch(/<LibraryView[\s\S]{0,500}scrollKey=\{activeScrollKey\}/);
     expect(app).toContain('version: 8');
-    expect(app).toContain('[2, 3, 4, 5, 6, 7, 8].includes');
+    const workspaceSession = fs.readFileSync(path.resolve('src/utils/workspaceSession.js'), 'utf8');
+    expect(workspaceSession).toContain('[2, 3, 4, 5, 6, 7, 8].includes');
     expect(app).toContain('scrollPositions: normalizeScrollPositions');
   });
 });

@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { listAvailablePlugins } = require('./plugins.cjs');
+const { registerRemoteImage } = require('./remoteMedia.cjs');
 const {
   SOURCE_PLUGIN_ID,
   getSourceRuntimeImportsDir,
@@ -227,9 +228,7 @@ function buildCoverUrl(mangaId, coverRelationship) {
 }
 
 function buildRemoteAssetUrl(remoteUrl) {
-  const normalized = normalizeText(remoteUrl);
-  if (!normalized) return '';
-  return `manga://remote/${encodeURIComponent(normalized)}`;
+  return registerRemoteImage(normalizeText(remoteUrl));
 }
 
 function isSuwayomiConnector(connector) {

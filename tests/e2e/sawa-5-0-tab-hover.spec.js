@@ -57,11 +57,17 @@ for (const mode of ['horizon', 'classic', 'kavita']) {
     try {
       running = await launchSawa(profile);
       const { page, librarySelector } = running;
-      await running.application.evaluate(({ BrowserWindow }) => {
+      await running.application.evaluate(async ({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.getURL().startsWith('file:'));
-        if (window.isMaximized()) window.unmaximize();
-        window.setSize(1160, 780);
+        if (window.isMaximized()) {
+          await new Promise((resolve) => {
+            window.once('unmaximize', resolve);
+            window.unmaximize();
+          });
+        }
+        window.setContentSize(1160, 780);
       });
+      await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([1160, 780]);
       const nav = page.locator(kavita ? '.kv-sidebar' : '.sawa-sidebar-nav-shell');
       const bar = page.locator(kavita ? '.kv-tabsbar' : '.titlebar-tabs-layout');
       const track = bar.locator(kavita ? '.kv-tabs-scroll' : '.tabsbar-main');
@@ -74,6 +80,7 @@ for (const mode of ['horizon', 'classic', 'kavita']) {
 
       await expect(tab('e2e-tab')).toHaveClass(kavita ? /is-active/ : /browser-tab-active/);
       const initialScroll = await track.evaluate((node) => node.scrollLeft);
+      await page.mouse.move(8, 8);
       await card(paper).hover();
       await expect.poll(highlightedTabs).toEqual(publicMatches);
       await expect(overflow).toHaveAttribute('data-manga-tab-match', 'true');

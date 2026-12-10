@@ -38,6 +38,7 @@ describe('storage v4 covers and collection appearances', () => {
     });
     expect(state.coverProfiles.mangaA.variants[0].path).toContain('managed-covers');
     expect(state.coverProfiles.mangaA.variants[0].path).not.toContain('old-profile');
+    expect(state.coverProfiles.mangaA.variants[0].fileName).toBe('hash.jpg');
     expect(state.metadata.mangaA.coverPath).toBe(state.coverProfiles.mangaA.variants[0].path);
   });
 

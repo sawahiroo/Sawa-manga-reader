@@ -17,6 +17,7 @@ directories:
 files:
   - "dist/**/*"
   - "electron/**/*"
+  - "packages/contracts/**/*.cjs"
   - "package.json"
   - "!**/*.{md,map,ts,tsx}"
 

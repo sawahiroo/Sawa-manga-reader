@@ -815,16 +815,16 @@ function normalizeState(state) {
         id,
         hash: null,
         path: normalizedPath,
-        fileName: path.basename(normalizedPath),
+        fileName: path.win32.basename(normalizedPath),
         kind,
         label,
         createdAt: null
       });
     };
-    if (path.basename(String(metadata.coverPath || '')).toLowerCase().startsWith('.sawa-custom-cover')) {
+    if (path.win32.basename(String(metadata.coverPath || '')).toLowerCase().startsWith('.sawa-custom-cover')) {
       addLegacy('legacy-custom', metadata.coverPath, 'Ancienne couverture personnalisée');
     }
-    if (path.basename(String(metadata.onlineCoverPath || '')).toLowerCase().startsWith('.sawa-online-cover')) {
+    if (path.win32.basename(String(metadata.onlineCoverPath || '')).toLowerCase().startsWith('.sawa-online-cover')) {
       addLegacy('legacy-online', metadata.onlineCoverPath, 'Ancienne couverture en ligne');
     }
     if (variants.length > 0) {

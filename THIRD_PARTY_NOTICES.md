@@ -24,10 +24,12 @@ This project includes or integrates with third-party open-source software. Packa
 - chokidar: filesystem watching.
 - fast-xml-parser: XML parsing, including ComicInfo-related flows.
 - yauzl: ZIP/CBZ archive reading support.
+- Sharp and libvips: native image decoding, thumbnail generation and image processing.
 
 ## Build And Installer Dependencies
 
 - Electron Builder: Windows package generation.
+- TypeScript: static checking for the modules being migrated.
 - 7zip-bin: archive tooling used by installer build flows.
 - sudo-prompt: elevation helper for installer flows when needed.
 - check-disk-space: installer disk-space checks.

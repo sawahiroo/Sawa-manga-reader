@@ -29,7 +29,7 @@ class LibraryWatcher {
     const record = (kind, targetPath) => {
       const normalizedPath = String(targetPath || '');
       if (!normalizedPath) return;
-      const key = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
+      const key = this.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
       const existing = this.pending.get(key) || {
         path: normalizedPath,
         kinds: new Set(),
@@ -48,7 +48,7 @@ class LibraryWatcher {
         this.nativeWatchers = validPaths.map((rootPath) => {
           const nativeWatcher = this.fsImpl.watch(rootPath, { recursive: true }, (eventType, fileName) => {
             const relativePath = String(fileName || '').trim();
-            record(eventType || 'change', relativePath ? path.join(rootPath, relativePath) : rootPath);
+            record(eventType || 'change', relativePath ? path.win32.join(rootPath, relativePath) : rootPath);
           });
           nativeWatcher.on?.('error', () => this.scheduleFlush());
           return nativeWatcher;

@@ -750,13 +750,15 @@ function markRunningJobsInterrupted() {
   const jobs = listJobs();
   const interrupted = [];
   for (const job of jobs) {
-    if (job.status !== 'running') continue;
+    if (job.status !== 'running' && job.status !== 'cancel_requested') continue;
+    const cancelled = job.status === 'cancel_requested';
     const next = upsertJob({
       ...job,
       status: 'interrupted',
       updatedAt: nowIso(),
       endedAt: nowIso(),
-      lastError: 'Interrupted during previous shutdown'
+      requeueable: cancelled ? false : job.requeueable,
+      lastError: cancelled ? 'Cancelled by user' : 'Interrupted during previous shutdown'
     });
     interrupted.push(next);
   }

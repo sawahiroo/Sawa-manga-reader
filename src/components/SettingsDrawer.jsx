@@ -1,4 +1,6 @@
 ﻿import { useState } from 'react';
+import { DEFAULT_SHORTCUTS } from '../utils/shortcuts.js';
+import ShortcutRow from './ShortcutRow.jsx';
 import { MoonIcon, SparklesIcon, SunIcon, BookIcon, KeyboardIcon, HardDriveIcon, DownloadIcon, UploadIcon, RefreshIcon, ImageIcon, TrashIcon, ArchiveIcon, EyeOffIcon, LockIcon } from './Icons.jsx';
 
 const INTERFACES = [
@@ -23,30 +25,6 @@ const THEMES = [
   { id: 'neon-city', icon: SparklesIcon, title: 'Neon City', description: 'Fond encre, cyan electrique et contours glow facon cyberpunk.' }
 ];
 
-const DEFAULT_SHORTCUTS = {
-  nextPage: { label: 'Page suivante', keys: ['ArrowRight'] },
-  prevPage: { label: 'Page precedente', keys: ['ArrowLeft'] },
-  nextChapter: { label: 'Chapitre suivant', keys: ['Ctrl', 'ArrowRight'] },
-  prevChapter: { label: 'Chapitre precedent', keys: ['Ctrl', 'ArrowLeft'] },
-  toggleFullscreen: { label: 'Plein ecran', keys: ['F'] },
-  toggleUI: { label: 'Masquer/Afficher l\'UI', keys: ['H'] },
-  zoomIn: { label: 'Zoom +', keys: ['+'] },
-  zoomOut: { label: 'Zoom -', keys: ['-'] },
-  zoomReset: { label: 'Zoom 100%', keys: ['0'] },
-  exitReader: { label: 'Quitter la lecture', keys: ['Escape'] },
-  openCommandPalette: { label: 'Palette locale', keys: ['Ctrl', 'K'] },
-  toggleReadingQueue: { label: 'Queue de lecture', keys: ['Ctrl', 'Shift', 'Q'] },
-  newTab: { label: 'Nouvel onglet', keys: ['Ctrl', 'T'] },
-  closeTab: { label: 'Fermer l onglet', keys: ['Ctrl', 'W'] },
-  goBack: { label: 'Retour navigateur', keys: ['Alt', 'ArrowLeft'] },
-  openSettings: { label: 'Ouvrir les parametres', keys: ['Ctrl', ','] },
-  openSources: { label: 'Ouvrir Sources web', keys: ['Ctrl', 'Shift', 'S'] },
-  toggleSidebar: { label: 'Replier la barre laterale', keys: ['Ctrl', 'B'] },
-  panicLock: { label: 'Verrou panique', keys: ['Ctrl', 'Shift', 'L'] },
-  nextTab: { label: 'Onglet suivant', keys: ['Ctrl', 'Tab'] },
-  prevTab: { label: 'Onglet precedent', keys: ['Ctrl', 'Shift', 'Tab'] }
-};
-
 const SIDEBAR_SECTION_OPTIONS = [
   { id: 'dashboard', label: 'Dashboard', description: 'Vue accueil et apercus.' },
   { id: 'library', label: 'Bibliotheque', description: 'Point d entree principal.', required: true },
@@ -59,15 +37,6 @@ const SIDEBAR_SECTION_OPTIONS = [
   { id: 'recents', label: 'Recents', description: 'Dernieres lectures.' }
 ];
 
-function normalizeShortcutKeys(value, fallback = []) {
-  if (Array.isArray(value)) {
-    return value.map((entry) => String(entry || '').trim()).filter(Boolean);
-  }
-  const normalized = String(value || '').trim();
-  if (!normalized) return fallback;
-  return normalized.split('+').map((entry) => entry.trim()).filter(Boolean);
-}
-
 function ColorField({ label, value, onChange, helper }) {
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(value || '') ? value : '#8b5cf6';
   return (
@@ -79,52 +48,6 @@ function ColorField({ label, value, onChange, helper }) {
       </div>
       {helper ? <small>{helper}</small> : null}
     </label>
-  );
-}
-
-function ShortcutRow({ id, shortcut, customKeys, onRecord }) {
-  const [recording, setRecording] = useState(false);
-  const displayKeys = normalizeShortcutKeys(customKeys, shortcut.keys);
-
-  function startRecording() {
-    setRecording(true);
-    const handler = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const keys = [];
-      if (e.ctrlKey || e.metaKey) keys.push('Ctrl');
-      if (e.shiftKey) keys.push('Shift');
-      if (e.altKey) keys.push('Alt');
-      const key = e.key;
-      if (!['Control', 'Shift', 'Alt', 'Meta'].includes(key)) {
-        keys.push(key.length === 1 ? key.toUpperCase() : key);
-      }
-      if (keys.length > 0 && !['Control', 'Shift', 'Alt', 'Meta'].includes(keys[keys.length - 1])) {
-        onRecord(id, keys);
-        setRecording(false);
-        window.removeEventListener('keydown', handler, true);
-      }
-    };
-    window.addEventListener('keydown', handler, true);
-    // Auto-cancel after 5s
-    setTimeout(() => {
-      setRecording(false);
-      window.removeEventListener('keydown', handler, true);
-    }, 5000);
-  }
-
-  return (
-    <div className="shortcut-row">
-      <span className="shortcut-label">{shortcut.label}</span>
-      <div className="shortcut-key-wrap">
-        {displayKeys.map((k, i) => (
-          <span key={i} className={`shortcut-key ${recording ? 'shortcut-recording' : ''}`}>{k}</span>
-        ))}
-        <button className="ghost-button shortcut-edit-btn" onClick={startRecording}>
-          {recording ? '...' : 'Modifier'}
-        </button>
-      </div>
-    </div>
   );
 }
 

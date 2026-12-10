@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": [
+    "electron/ipc/**/*.cjs",
+    "electron/ipc/**/*.cts",
+    "packages/contracts/*.cts",
+    "packages/contracts/*.cjs"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@sawa/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "exports": {
+    "./media": {
+      "types": "./media.d.cts",
+      "default": "./media.cjs"
+    }
+  }
+}

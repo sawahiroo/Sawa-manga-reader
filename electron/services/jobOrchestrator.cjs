@@ -94,7 +94,7 @@ class JobOrchestrator {
     this.readerActive = false;
     this.lastInteractionAt = 0;
     this.profile = normalizeProfile(options.profile);
-    this.processing = false;
+    this.activeRuns = new Map();
     this._scheduled = null;
     this.jobCache = new Map();
     this.refreshJobs();
@@ -163,11 +163,16 @@ class JobOrchestrator {
   cancel(jobId) {
     const job = this.readJob(jobId);
     if (!job) return null;
+    if (job.status !== 'queued' && job.status !== 'running') return job;
+    const queued = job.status === 'queued';
     const next = this.storeJob({
       ...job,
-      status: 'cancel_requested',
-      updatedAt: nowIso()
+      status: queued ? 'interrupted' : 'cancel_requested',
+      updatedAt: nowIso(),
+      endedAt: queued ? nowIso() : job.endedAt,
+      lastError: queued ? 'Cancelled before start' : job.lastError
     });
+    if (queued) this.pruneTerminalHistory();
     this.notify(next);
     return next;
   }
@@ -175,6 +180,7 @@ class JobOrchestrator {
   retry(jobId) {
     const job = this.readJob(jobId);
     if (!job) return null;
+    if (this.activeRuns.has(jobId) || !['failed', 'interrupted'].includes(job.status)) return job;
     const next = this.storeJob({
       ...job,
       status: 'queued',
@@ -273,14 +279,10 @@ class JobOrchestrator {
   }
 
   laneAvailable(job, runningJobs = []) {
-    if (job.lane === 'filesystem') return !runningJobs.some((entry) => entry.lane === 'filesystem');
-    if (job.lane === 'export') return runningJobs.length === 0;
-    if (job.lane === 'scanAnalyze') return !runningJobs.some((entry) => entry.lane === 'scanAnalyze' || entry.lane === 'export');
-    if (job.lane === 'network') {
-      return !runningJobs.some((entry) => entry.lane === 'scanAnalyze' || entry.lane === 'export' || entry.lane === 'network');
-    }
-    if (job.lane === 'heavy') return !runningJobs.some((entry) => entry.lane === 'heavy' || entry.lane === 'export');
-    return runningJobs.length === 0;
+    if (!runningJobs.length) return true;
+    if (this.profile === 'interactive' || runningJobs.length >= 2) return false;
+    const otherLane = job.lane === 'network' ? 'heavy' : job.lane === 'heavy' ? 'network' : null;
+    return runningJobs.every(entry => entry.lane === otherLane);
   }
 
   blockedByProfile(job) {
@@ -301,17 +303,18 @@ class JobOrchestrator {
       return this.readerActive || (Date.now() - this.lastInteractionAt) < 15000;
     }
     if (this.profile === 'idle-only') {
-      return true;
+      return this.readerActive || (Date.now() - this.lastInteractionAt) < 120000;
     }
     return false;
   }
 
   pickNextJob() {
     const jobs = this.list();
-    const runningJobs = jobs.filter((job) => job.status === 'running');
+    const runningJobs = jobs.filter((job) => this.activeRuns.has(job.id) || job.status === 'running');
     const queuedJobs = jobs.filter((job) => job.status === 'queued' || job.status === 'cancel_requested');
 
     for (const job of queuedJobs) {
+      if (this.activeRuns.has(job.id)) continue;
       if (!this.laneAvailable(job, runningJobs)) continue;
       if (this.blockedByProfile(job)) continue;
       if (this.shouldBlockJob?.(job)) continue;
@@ -322,26 +325,31 @@ class JobOrchestrator {
   }
 
   async process() {
-    if (this.processing) return;
-    this.processing = true;
-    try {
+    while (true) {
       let nextJob = this.pickNextJob();
       while (nextJob) {
-        await this.runJob(nextJob);
+        const { id } = nextJob;
+        const run = this.runJob(nextJob).finally(() => this.activeRuns.delete(id));
+        this.activeRuns.set(id, run);
         nextJob = this.pickNextJob();
       }
-    } finally {
-      this.processing = false;
-      const hasTemporarilyDeferredJob = !this.readerActive && this.list().some((job) => (
-        job.status === 'queued'
-        && this.blockedByProfile(job)
-        && !(job.lane === 'heavy' && this.profile === 'idle-only')
-      ));
-      if (hasTemporarilyDeferredJob) this.schedule(500);
+      if (!this.activeRuns.size) break;
+      await Promise.race(this.activeRuns.values());
+    }
+    if (!this.readerActive && this.list().some(job => job.status === 'queued' && this.blockedByProfile(job))) {
+      this.schedule(500);
     }
   }
 
   async runJob(job) {
+    if ((this.readJob(job.id) || job).status === 'cancel_requested') {
+      const cancelled = this.storeJob({
+        ...job, status: 'interrupted', endedAt: nowIso(), updatedAt: nowIso(), lastError: 'Cancelled before start'
+      });
+      this.pruneTerminalHistory();
+      this.notify(cancelled);
+      return;
+    }
     const handler = this.handlers[job.kind];
     if (typeof handler !== 'function') {
       const failedJob = this.storeJob({
@@ -356,7 +364,6 @@ class JobOrchestrator {
       return;
     }
 
-    const cancelledBeforeStart = (this.readJob(job.id) || job).status === 'cancel_requested';
     const startedJob = this.storeJob({
       ...job,
       status: 'running',
@@ -379,33 +386,31 @@ class JobOrchestrator {
         updatedAt: nowIso()
       });
       this.notify(updated);
-      return cancelledBeforeStart || latest.status === 'cancel_requested';
+      return latest.status === 'cancel_requested';
     };
 
     try {
       await handler({
         job: startedJob,
         checkpoint,
-        isCancelled: () => cancelledBeforeStart || (this.readJob(startedJob.id)?.status === 'cancel_requested')
+        isCancelled: () => this.readJob(startedJob.id)?.status === 'cancel_requested'
       });
 
       const completed = this.readJob(startedJob.id) || startedJob;
-      const cancelled = cancelledBeforeStart || completed.status === 'cancel_requested';
+      const cancelled = completed.status === 'cancel_requested';
       const finishedJob = this.storeJob({
         ...completed,
         status: cancelled ? 'interrupted' : 'done',
         updatedAt: nowIso(),
         endedAt: nowIso(),
-        lastError: cancelled ? (cancelledBeforeStart ? 'Cancelled before start' : 'Cancelled by user') : null
+        lastError: cancelled ? 'Cancelled by user' : null
       });
       this.pruneTerminalHistory();
       this.notify(finishedJob);
     } catch (error) {
       const failed = this.readJob(startedJob.id) || startedJob;
       const cancelled = Boolean(
-        error?.interrupted
-        || cancelledBeforeStart
-        || failed.status === 'cancel_requested'
+        error?.interrupted || failed.status === 'cancel_requested'
       );
       const failedJob = this.storeJob({
         ...failed,

@@ -115,12 +115,15 @@ test('les suggestions et l entree en selection restent sous 100 ms au p95', asyn
       const searchQueries = ['eto', 'aoi', 'serie fixture', 'auteur'];
       for (let index = 0; index < 40; index += 1) {
         setSearch('');
+        // Let the browser finish the clear before simulating the next input.
+        await nextFrame();
         await waitFor(() => !document.querySelector('.search-suggestions [role="option"]'));
         const query = searchQueries[index % searchQueries.length];
         const startedAt = performance.now();
         setSearch(query);
         await waitFor(() => Boolean(document.querySelector('.search-suggestions [role="option"]')));
         searchDurations.push(performance.now() - startedAt);
+        await nextFrame();
       }
       setSearch('');
       await waitFor(() => !document.querySelector('.search-suggestions [role="option"]'));
