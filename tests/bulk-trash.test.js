@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-trash-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sawa-trash-'));
   roots.push(root);
   const mangas = ['a', 'b', 'c'].map((id) => {
     const mangaPath = path.join(root, id);
