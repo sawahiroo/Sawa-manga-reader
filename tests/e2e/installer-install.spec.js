@@ -16,7 +16,7 @@ test('NSIS installe, inscrit et démarre Sawa sur un Windows vierge', async () =
   const wizardPath = process.env.SAWA_INSTALLER_UI_EXE;
   expect(wizardPath, 'Assistant extrait du programme NSIS').toBeTruthy();
 
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-nsis-e2e-'));
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'sawa-nsis-e2e-'));
   const libraryPath = path.join(scratch, 'Bibliotheque de test');
   fs.mkdirSync(libraryPath);
   const wizard = await electron.launch({ executablePath: wizardPath });
@@ -24,7 +24,8 @@ test('NSIS installe, inscrit et démarre Sawa sur un Windows vierge', async () =
   try {
     const page = await wizard.firstWindow();
     const defaults = await page.evaluate(() => window.installerAPI.defaults());
-    const installPath = scope === 'allUsers' ? defaults.machineInstallPath : defaults.userInstallPath;
+    const defaultInstallPath = scope === 'allUsers' ? defaults.machineInstallPath : defaults.userInstallPath;
+    const installPath = path.join(path.dirname(defaultInstallPath), 'Sawa qualification');
     expect(await page.evaluate(() => window.installerAPI.detectExistingInstall())).toBeNull();
     expect(fs.existsSync(installPath)).toBe(false);
 
@@ -35,6 +36,7 @@ test('NSIS installe, inscrit et démarre Sawa sur un Windows vierge', async () =
     await next.click({ timeout: 45_000 });
     await next.click();
     if (scope === 'allUsers') await page.getByRole('button', { name: /Machine \/ Admin/ }).click();
+    await page.locator('.field input').nth(0).fill(installPath);
     await page.locator('.field input').nth(1).fill(libraryPath);
     await next.click();
     await page.getByRole('button', { name: /Installer/ }).click();

@@ -44,12 +44,19 @@ Var SawaScopeArg
 !macroend
 !define SawaTask "!insertmacro SawaTask"
 
-!macro ReadOption _params _flag _var _fallback
-  ${GetOptions} ${_params} "${_flag}" ${_var}
-  ${If} ${Errors}
-    ClearErrors
-    StrCpy ${_var} "${_fallback}"
-  ${EndIf}
+!macro ReadOption _count _flag _var _fallback
+  StrCpy ${_var} "${_fallback}"
+  StrLen $R4 "${_flag}"
+  StrCpy $R1 0
+  ${While} $R1 < ${_count}
+    ${StdUtils.ParameterStr} $R2 $R1
+    StrCpy $R3 $R2 $R4
+    ${If} $R3 == "${_flag}"
+      StrCpy ${_var} $R2 "" $R4
+      ${ExitWhile}
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+  ${EndWhile}
 !macroend
 !define ReadOption "!insertmacro ReadOption"
 
@@ -64,7 +71,8 @@ Var SawaScopeArg
 !define RegisterMangaExtension "!insertmacro RegisterMangaExtension"
 
 !macro customInit
-  ${GetParameters} $R0
+  ; Read parsed argv so quoted values from Electron survive Windows process creation.
+  ${StdUtils.ParameterCnt} $R0
 
   ${ReadOption} $R0 "/LOG=" $SawaLogFile "$TEMP\sawa-backend.log"
   ${ReadOption} $R0 "/UIBUNDLE=" $SawaUiBundle ""
@@ -76,6 +84,7 @@ Var SawaScopeArg
   ${ReadOption} $R0 "/COMP_ASSOC=" $SawaComponentAssoc "1"
   ${ReadOption} $R0 "/COMP_CTX=" $SawaComponentContext "0"
   ${ReadOption} $R0 "/NOSHORTCUTS=" $SawaNoShortcuts "0"
+  ${ReadOption} $R0 "/D=" $INSTDIR "$INSTDIR"
 
   StrCpy $SawaExePath "$INSTDIR\Sawa Manga Library.exe"
   ${If} $installMode == "all"
