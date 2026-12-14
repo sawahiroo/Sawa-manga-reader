@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { resolveReaderCommand } from '../src/interfaces/kavita/readerCommands.js';
+import { readGamepadCommand, resolveReaderCommand } from '../src/reader/readerCommands.js';
+import { getPlaybackSpeed } from '../src/reader/readerPlayback.js';
 
 const shortcuts = {
   nextPage: 'ArrowRight',
@@ -22,7 +23,7 @@ function keyEvent(key, patch = {}) {
   return { key, target: null, ...patch };
 }
 
-describe('Kavita reader command resolver', () => {
+describe('shared reader command resolver', () => {
   it('leaves global tab shortcuts to the application listener', () => {
     expect(resolveReaderCommand(keyEvent('w', { ctrlKey: true }), { shortcuts, mode: 'single' })).toEqual({ type: 'global' });
     expect(resolveReaderCommand(keyEvent('Tab', { ctrlKey: true }), { shortcuts, mode: 'single' })).toEqual({ type: 'global' });
@@ -61,5 +62,38 @@ describe('Kavita reader command resolver', () => {
   it('ignores reader navigation from editable controls', () => {
     const target = { tagName: 'INPUT', isContentEditable: false };
     expect(resolveReaderCommand(keyEvent('ArrowDown', { target }), { shortcuts, mode: 'single' })).toBeNull();
+  });
+
+  it('resolves a custom playback shortcut and reverses only horizontal RTL navigation', () => {
+    expect(resolveReaderCommand(keyEvent('j'), { shortcuts: { toggleAutoPlayback: 'J' } })).toEqual({ type: 'toggle-playback' });
+    expect(resolveReaderCommand(keyEvent('ArrowLeft'), { mode: 'manga-jp' })).toEqual({ type: 'next-page' });
+    expect(resolveReaderCommand(keyEvent('PageDown'), { mode: 'double-rtl' })).toEqual({ type: 'next-page' });
+    expect(resolveReaderCommand(keyEvent(' ', { target: { closest: () => ({}) } }), { mode: 'single' })).toBeNull();
+  });
+
+  it('filters non-standard pads and only issues a command on a new button press', () => {
+    const pad = (buttons, mapping = 'standard') => ({
+      id: 'Xbox', index: 0, connected: true, mapping,
+      buttons: Array.from({ length: 17 }, (_, index) => ({ pressed: buttons.includes(index) }))
+    });
+    let result = readGamepadCommand([null, pad([15])], new Map(), 'single');
+    expect(result.command).toBeNull();
+    result = readGamepadCommand([pad([15])], result.heldByPad, 'single');
+    expect(result.command).toBeNull();
+    result = readGamepadCommand([pad([])], result.heldByPad, 'single');
+    result = readGamepadCommand([pad([15])], result.heldByPad, 'manga-jp');
+    expect(result.command).toEqual({ type: 'previous-page' });
+    result = readGamepadCommand([pad([13])], result.heldByPad, 'webtoon');
+    expect(result.command).toEqual({ type: 'scroll-webtoon', direction: 1, amount: 'small' });
+    result = readGamepadCommand([pad([9])], result.heldByPad, 'webtoon');
+    expect(result.command).toEqual({ type: 'toggle-playback' });
+    expect(readGamepadCommand([pad([], '')], result.heldByPad, 'single').heldByPad.size).toBe(0);
+  });
+
+  it('keeps elapsed time and scroll speed separate and applies safe bounds', () => {
+    expect(getPlaybackSpeed('single')).toMatchObject({ key: 'readerAutoTurnSeconds', value: 5, unit: 's/page' });
+    expect(getPlaybackSpeed('webtoon', { readerAutoTurnSeconds: 1 })).toMatchObject({ value: 120, unit: 'px/s' });
+    expect(getPlaybackSpeed('double-ltr', { readerAutoTurnSeconds: -10 }).value).toBe(1);
+    expect(getPlaybackSpeed('webtoon', { readerAutoScrollSpeed: 12345 }).value).toBe(900);
   });
 });

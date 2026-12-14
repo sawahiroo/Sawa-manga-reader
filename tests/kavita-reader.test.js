@@ -38,9 +38,9 @@ describe('Kavita reader architecture', () => {
     const controller = read('src/interfaces/kavita/useReaderController.js');
     const storage = read('electron/services/storage.cjs');
 
-    expect(controller).toContain('[chapter.id, initialPageIndex');
+    expect(controller).toContain('[chapter.id, readerIntent?.token, pages.length]');
     expect(controller).toContain('onReaderSettingsChange');
-    expect(controller).toContain('progressChangeRef');
+    expect(controller).toContain('useReaderProgressReporter(progress, onUpdateProgress)');
     expect(appShell).toContain('readerSettings={');
     expect(appShell).toContain('onReaderSettingsChange={');
     expect(shell).toContain('onReaderSettingsChange');
@@ -49,10 +49,13 @@ describe('Kavita reader architecture', () => {
 
   it('uses a stable Webtoon root and cancels delayed measurements on unmount', () => {
     const renderers = read('src/interfaces/kavita/readerRenderers.jsx');
+    const viewport = read('src/reader/useWebtoonViewport.js');
+    const controller = read('src/interfaces/kavita/useReaderController.js');
 
-    expect(renderers).toContain('measureVisibleWebtoonPage');
+    expect(controller).toContain('measureVisiblePage: measureVisibleWebtoonPage');
     expect(renderers).toContain('rootRef');
-    expect(renderers).toContain('cancelAnimationFrame');
+    expect(viewport).toContain('cancelAnimationFrame');
+    expect(viewport).toContain('observer.disconnect()');
     expect(renderers).not.toContain('const root = event.currentTarget');
   });
 
@@ -70,7 +73,7 @@ describe('Kavita reader architecture', () => {
     const controller = read('src/interfaces/kavita/useReaderController.js');
 
     expect(shell).not.toContain('onPointerMove={controller.showOverlays}');
-    expect(controller).toContain('resolveReaderCommand');
+    expect(controller).toContain('useReaderCommands');
     expect(controller).not.toContain('initialReaderState?.mode');
     expect(controller).not.toContain('initialReaderState?.fitMode');
     expect(controller).not.toContain('initialReaderState?.zoom');

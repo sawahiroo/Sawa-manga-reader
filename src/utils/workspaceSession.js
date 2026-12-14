@@ -6,7 +6,7 @@ export function sanitizeReaderState(state = null) {
   const zoom = Number(state.zoom);
   const scrollTop = Number(state.scrollTop);
   const scrollRatio = Number(state.scrollRatio);
-  const anchorPageIndex = Number(state.anchorPageIndex);
+  const anchorPageIndex = state.anchorPageIndex == null ? NaN : Number(state.anchorPageIndex);
   const intraPageOffset = Number(state.intraPageOffset);
   const furthestPageIndex = Number(state.furthestPageIndex);
   return {

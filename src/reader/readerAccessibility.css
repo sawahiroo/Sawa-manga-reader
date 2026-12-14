@@ -1,0 +1,116 @@
+.reader-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:is(.reader-shell, .kv-reader-shell) :is(button, input, select, textarea, [tabindex]):focus-visible,
+:is(.reader-shell, .kv-reader-shell):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px #0b1220;
+}
+
+:is(.reader-horizon-chapter-capsule, .reader-horizon-progress, .reader-horizon-tool-rail, .reader-nav,
+    .kv-reader-top-chrome, .kv-reader-bottom-overlay):focus-within {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.reader-shell.reader-classic.reader-shell-ui-hidden .reader-toolbar {
+  display: flex;
+  position: absolute;
+  z-index: 20;
+  inset: 0 0 auto;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reader-shell.reader-classic.reader-shell-ui-hidden .reader-toolbar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+:is(.reader-shell, .kv-reader-shell) :is(.reader-playback-button, .reader-ocr-button) {
+  color: #eef4ff;
+  background: #101927;
+  border: 1px solid #8997ae;
+}
+
+.reader-horizon :is(.reader-horizon-chapter-capsule, .reader-horizon-progress, .reader-horizon-tool-rail),
+.kv-reader-shell :is(.kv-reader-top-chrome, .kv-reader-bottom-overlay) {
+  background: #101927;
+}
+
+.reader-ocr-panel {
+  position: absolute;
+  z-index: 76;
+  inset: auto clamp(12px, 6vw, 88px) clamp(12px, 6vh, 68px) auto;
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(68vh, 550px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #8997ae;
+  border-radius: 12px;
+  background: #101927;
+  color: #eef4ff;
+}
+
+.reader-ocr-panel header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reader-ocr-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.reader-ocr-panel button {
+  color: #eef4ff;
+  background: #1d2b42;
+  border: 1px solid #8997ae;
+}
+
+.reader-ocr-transcript {
+  margin-block: 12px 4px;
+  padding: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+@media (prefers-contrast: more) {
+  :is(.reader-shell, .kv-reader-shell) :is(.reader-toolbar, .reader-horizon-chapter-capsule, .reader-horizon-progress,
+      .reader-horizon-tool-rail, .reader-horizon-settings, .reader-notes-panel, .kv-reader-top-chrome,
+      .kv-reader-bottom-overlay, .kv-reader-settings, .kv-reader-secondary) {
+    background: #101927;
+    color: #f4f7ff;
+    border-color: #b6c4dc;
+  }
+}
+
+@media (forced-colors: active) {
+  :is(.reader-shell, .kv-reader-shell) :is(button, input, select, textarea, [tabindex]):focus-visible,
+  :is(.reader-shell, .kv-reader-shell):focus-visible {
+    outline-color: Highlight;
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.reader-shell, .kv-reader-shell) *,
+  :is(.reader-shell, .kv-reader-shell) *::before,
+  :is(.reader-shell, .kv-reader-shell) *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

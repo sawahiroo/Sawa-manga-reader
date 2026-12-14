@@ -1,5 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import MangaCard from './MangaCard.jsx';
+import ReadingStatisticsPanel from './ReadingStatisticsPanel.jsx';
+import RecommendationReasons, { RecommendationStatus } from './RecommendationReasons.jsx';
 import {
   AlertIcon,
   BookIcon,
@@ -105,6 +107,10 @@ function DashboardBlock({ blockId, label, customizeMode, onHide, onDragStart, on
 function Dashboard({
   allMangas = [],
   favorites = [],
+  recommendations,
+  showRecommendations,
+  showReadingStatistics,
+  statisticsViewKey,
   persisted = {},
   ui = {},
   onOpenManga,
@@ -127,8 +133,8 @@ function Dashboard({
   const collectionsCount = Object.keys(persisted?.collections ?? {}).length;
 
   const dashboardModel = useMemo(
-    () => buildDashboardSelectionModel({ allMangas, favorites, persisted, ui }),
-    [allMangas, favorites, persisted, ui]
+    () => buildDashboardSelectionModel({ allMangas, favorites, recommendations: recommendations?.entries, persisted, ui }),
+    [allMangas, favorites, recommendations, persisted, ui]
   );
   const continueReading = dashboardModel.sectionMangas['continue-reading'];
   const recentlyAdded = dashboardModel.sectionMangas['recently-added'];
@@ -224,6 +230,28 @@ function Dashboard({
         return <DashSection title="Continuer la lecture" icon={<PlayIcon size={18} />} mangas={continueReading} onOpen={onResumeManga} onToggleFavorite={onToggleFavorite} onContextMenu={onContextMenu} emptyText="Aucune reprise en cours pour le moment." selectionMode={selectionMode} selectedIds={selectedMangaIds} onToggleSelect={onToggleSelect} selectionOrder={selectionOrder} />;
       case 'recently-resumed':
         return <DashSection title="Repris recemment" icon={<ClockIcon size={18} />} mangas={recentResumes} onOpen={onResumeManga} onToggleFavorite={onToggleFavorite} onContextMenu={onContextMenu} emptyText="Tes reprises recentes apparaitront ici." selectionMode={selectionMode} selectedIds={selectedMangaIds} onToggleSelect={onToggleSelect} selectionOrder={selectionOrder} />;
+      case 'reading-statistics':
+        return showReadingStatistics ? <ReadingStatisticsPanel key={statisticsViewKey} /> : null;
+      case 'recommendations':
+        return showRecommendations ? (
+          <section className="dash-section" aria-labelledby="dashboard-recommendations-title">
+            <div className="dash-section-header">
+              <h3 id="dashboard-recommendations-title"><SparklesIcon size={18} /> Suggestions de lecture</h3>
+            </div>
+            {recommendations?.entries.length ? (
+              <div className="dash-section-grid">
+                {recommendations.entries.map(({ manga, reasons }) => (
+                  <div className="dash-recommendation" key={manga.id}>
+                    <MangaCard manga={manga} compact onOpen={onOpenManga} onToggleFavorite={onToggleFavorite}
+                      onContextMenu={onContextMenu} selectionMode={selectionMode} selected={selectedMangaIds.has(manga.id)}
+                      onToggleSelect={onToggleSelect} selectionOrder={selectionOrder} />
+                    <RecommendationReasons reasons={reasons} />
+                  </div>
+                ))}
+              </div>
+            ) : <RecommendationStatus recommendations={recommendations} />}
+          </section>
+        ) : null;
       case 'recently-added':
         return <DashSection title="Ajoutes recemment" icon={<PlusIcon size={18} />} mangas={recentlyAdded} onOpen={onOpenManga} onToggleFavorite={onToggleFavorite} onContextMenu={onContextMenu} emptyText="Aucun ajout recent pour le moment." selectionMode={selectionMode} selectedIds={selectedMangaIds} onToggleSelect={onToggleSelect} selectionOrder={selectionOrder} />;
       case 'new-chapters':

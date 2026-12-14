@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { resolveSmartCollection } from '../utils/reader.js';
+import { DEFAULT_INACTIVE_DAYS, DEFAULT_NEARLY_FINISHED_PERCENT, getSmartCollectionRules, resolveSmartCollection } from '../utils/smartCollections.js';
 import VirtualMangaGrid from './VirtualMangaGrid.jsx';
 import CollectionCoverPreview from './CollectionCoverPreview.jsx';
 import {
@@ -42,6 +42,9 @@ const ICON_OPTIONS = [
 
 const CONDITION_OPTIONS = [
   { key: 'status', label: 'Etat de lecture' },
+  { key: 'nearly-finished', label: 'Presque terminée' },
+  { key: 'inactive-days', label: 'Jours sans lecture' },
+  { key: 'completeness', label: 'Numérotation locale' },
   { key: 'favorite', label: 'Favori' },
   { key: 'tag', label: 'Tag' },
   { key: 'collection', label: 'Collection' },
@@ -55,6 +58,13 @@ const CONDITION_OPTIONS = [
   { key: 'max-chapters', label: 'Chapitres maximum' },
   { key: 'private', label: 'Dans le coffre' }
 ];
+
+const CONDITION_DEFAULTS = {
+  status: 'continue',
+  'nearly-finished': DEFAULT_NEARLY_FINISHED_PERCENT,
+  'inactive-days': DEFAULT_INACTIVE_DAYS,
+  completeness: 'gaps'
+};
 
 function SmartCollectionIcon({ iconKey, size = 18 }) {
   const match = ICON_OPTIONS.find((item) => item.value === iconKey) || ICON_OPTIONS[0];
@@ -84,6 +94,7 @@ function defaultSmartCollectionDraft() {
 function normalizeSmartDraft(collection) {
   const base = defaultSmartCollectionDraft();
   if (!collection) return base;
+  const rules = getSmartCollectionRules(collection);
   return {
     id: collection.id,
     name: collection.name || '',
@@ -92,11 +103,12 @@ function normalizeSmartDraft(collection) {
     color: collection.color || '#64748b',
     appearance: normalizeCollectionAppearance(collection.appearance),
     rules: {
-      matchMode: collection.rules?.matchMode === 'any' ? 'any' : 'all',
-      sort: collection.rules?.sort || 'title-asc',
-      conditions: Array.isArray(collection.rules?.conditions) && collection.rules.conditions.length > 0
-        ? collection.rules.conditions.map((condition) => ({ key: condition.key || 'status', value: condition.value ?? 'continue' }))
-        : [{ key: collection.rules?.type || 'status', value: collection.rules?.days || 'continue' }]
+      matchMode: rules.matchMode === 'any' ? 'any' : 'all',
+      sort: rules.sort || 'title-asc',
+      conditions: rules.conditions.filter(Boolean).map(condition => ({
+        key: condition.key || 'status',
+        value: condition.value ?? CONDITION_DEFAULTS[condition.key] ?? true
+      }))
     }
   };
 }
@@ -216,6 +228,24 @@ function ConditionEditor({ condition, index, tags, collections, onChange, onRemo
         <option value="completed">Termine</option>
       </select>
     );
+  } else if (condition.key === 'completeness') {
+    valueField = (
+      <select aria-label="État de la numérotation locale" value={condition.value || 'gaps'}
+        onChange={event => onChange(index, { ...condition, value: event.target.value })}>
+        <option value="gaps">Rupture estimée</option>
+        <option value="continuous">Suite locale continue</option>
+        <option value="unknown">Numérotation insuffisante</option>
+      </select>
+    );
+  } else if (condition.key === 'nearly-finished' || condition.key === 'inactive-days') {
+    const readingPercent = condition.key === 'nearly-finished';
+    const label = readingPercent ? 'Progression minimale (%)' : 'Jours sans lecture';
+    valueField = (
+      <label>{label}
+        <input type="number" min="1" max={readingPercent ? 99 : 3650} value={condition.value}
+          onChange={event => onChange(index, { ...condition, value: event.target.valueAsNumber || '' })} />
+      </label>
+    );
   } else if (condition.key === 'favorite' || condition.key === 'private') {
     valueField = (
       <select value={String(condition.value ?? true)} onChange={(event) => onChange(index, { ...condition, value: event.target.value === 'true' })}>
@@ -249,16 +279,17 @@ function ConditionEditor({ condition, index, tags, collections, onChange, onRemo
 
   return (
     <div className="smart-rule-row">
-      <select value={option.key} onChange={(event) => onChange(index, { key: event.target.value, value: event.target.value === 'status' ? 'continue' : true })}>
+      <select aria-label={`Règle ${index + 1}`} value={option.key}
+        onChange={(event) => onChange(index, { key: event.target.value, value: CONDITION_DEFAULTS[event.target.value] ?? true })}>
         {CONDITION_OPTIONS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
       </select>
       {valueField ? <div className="smart-rule-value">{valueField}</div> : <div className="smart-rule-value smart-rule-value-empty">Sans valeur supplementaire</div>}
-      <button type="button" className="ghost-button" onClick={() => onRemove(index)}><TrashIcon size={14} /></button>
+      <button type="button" className="ghost-button" aria-label={`Retirer la règle ${index + 1}`} onClick={() => onRemove(index)}><TrashIcon size={14} /></button>
     </div>
   );
 }
 
-function SmartCollectionModal({ initial, tags, collections, mangas = [], onClose, onSubmit }) {
+export function SmartCollectionModal({ initial, tags, collections, mangas = [], onClose, onSubmit }) {
   const [draft, setDraft] = useState(() => normalizeSmartDraft(initial));
 
   const handleConditionChange = (index, nextCondition) => {
@@ -283,7 +314,7 @@ function SmartCollectionModal({ initial, tags, collections, mangas = [], onClose
 
   const handleSubmit = (event) => {
     event.preventDefault();
-    if (!draft.name.trim()) return;
+    if (!draft.name.trim() || !draft.rules.conditions.length) return;
     onSubmit({
       ...initial,
       ...draft,
@@ -299,11 +330,12 @@ function SmartCollectionModal({ initial, tags, collections, mangas = [], onClose
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel modal-panel-wide smart-modal" onClick={(event) => event.stopPropagation()}>
+      <div className="modal-panel modal-panel-wide smart-modal" role="dialog" aria-modal="true"
+        aria-labelledby="smart-collection-title" onClick={(event) => event.stopPropagation()}>
         <div className="smart-modal-header">
           <div>
             <span className="smart-modal-kicker">Collection intelligente</span>
-            <h3>{initial ? 'Modifier la collection intelligente' : 'Nouvelle collection intelligente'}</h3>
+            <h3 id="smart-collection-title">{initial ? 'Modifier la collection intelligente' : 'Nouvelle collection intelligente'}</h3>
           </div>
           <button type="button" className="ghost-button" onClick={onClose}>Fermer</button>
         </div>
@@ -374,7 +406,7 @@ function SmartCollectionModal({ initial, tags, collections, mangas = [], onClose
 
           <div className="modal-actions">
             <button type="button" className="ghost-button" onClick={onClose}>Annuler</button>
-            <button type="submit" className="primary-button" disabled={!draft.name.trim()}>Enregistrer</button>
+            <button type="submit" className="primary-button" disabled={!draft.name.trim() || !draft.rules.conditions.length}>Enregistrer</button>
           </div>
         </form>
       </div>
@@ -384,7 +416,7 @@ function SmartCollectionModal({ initial, tags, collections, mangas = [], onClose
 
 function CollectionCard({ collection, mangas, onOpen, onContextMenu, pinned, onTogglePin, isSmart = false, count }) {
   return (
-    <div className={`collection-showcase-card ${isSmart ? 'collection-showcase-card-smart' : ''}`} onContextMenu={(event) => onContextMenu?.(event, { type: 'collection', collection })}>
+    <div data-collection-id={collection.id} className={`collection-showcase-card ${isSmart ? 'collection-showcase-card-smart' : ''}`} onContextMenu={(event) => onContextMenu?.(event, { type: 'collection', collection })}>
       <button type="button" className="collection-showcase-main" onClick={() => onOpen(collection.id)}>
         <div className="collection-showcase-head">
           <span className="collection-showcase-icon" style={{ '--collection-accent': collection.color || '#64748b' }}>
@@ -432,7 +464,7 @@ function CollectionDetailView({
   adaptiveVisualEffects = true
 }) {
   return (
-    <div className="collection-detail">
+    <div className="collection-detail" data-collection-results>
       <div className="collection-detail-header">
         <button className="ghost-button" onClick={onBack}><ChevronLeftIcon size={16} /> Retour</button>
         <div className="collection-detail-actions">
@@ -442,8 +474,8 @@ function CollectionDetailView({
           <button type="button" className={`ghost-button ${pinned ? 'active' : ''}`} onClick={() => onTogglePin(collection)}>
             <PinIcon size={14} /> {pinned ? 'Epinglee' : 'Epingler'}
           </button>
-          {!collection.isSmart || !collection.builtIn ? <button type="button" className="ghost-button" onClick={onEditCollection}><EditIcon size={16} /></button> : null}
-          {!collection.isSmart || !collection.builtIn ? <button type="button" className="ghost-button" onClick={onDeleteCollection}><TrashIcon size={16} /></button> : null}
+          {!collection.isSmart || !collection.builtIn ? <button type="button" className="ghost-button" aria-label="Modifier" onClick={onEditCollection}><EditIcon size={16} /></button> : null}
+          {!collection.isSmart || !collection.builtIn ? <button type="button" className="ghost-button" aria-label="Supprimer" onClick={onDeleteCollection}><TrashIcon size={16} /></button> : null}
         </div>
       </div>
 
@@ -487,8 +519,10 @@ function CollectionDetailView({
 
 function CollectionsView({
   allMangas = [],
+  smartMangas = allMangas,
   persisted = {},
   onOpenManga,
+  onResumeManga,
   onOpenMangaInBackgroundTab,
   onToggleFavorite,
   onCreateCollection,
@@ -536,7 +570,7 @@ function CollectionsView({
   const tagList = useMemo(() => Object.values(persisted?.tags ?? {}).sort((a, b) => a.name.localeCompare(b.name)), [persisted?.tags]);
   const mangaById = useMemo(() => Object.fromEntries(allMangas.map((manga) => [manga.id, manga])), [allMangas]);
 
-  const smartCounts = useMemo(() => Object.fromEntries(smartCollections.map((collection) => [collection.id, resolveSmartCollection(allMangas, collection, persisted).length])), [smartCollections, allMangas, persisted]);
+  const smartResults = useMemo(() => new Map(smartCollections.map((collection) => [collection.id, resolveSmartCollection(smartMangas, collection)])), [smartCollections, smartMangas]);
 
   const activeCollection = useMemo(() => {
     if (!activeCollectionId) return null;
@@ -544,7 +578,7 @@ function CollectionsView({
     if (smart) {
       return {
         collection: { ...smart, isSmart: true },
-        mangas: resolveSmartCollection(allMangas, smart, persisted)
+        mangas: smartResults.get(smart.id)
       };
     }
     const manual = (persisted?.collections ?? {})[activeCollectionId];
@@ -553,7 +587,7 @@ function CollectionsView({
       collection: { ...manual, isSmart: false },
       mangas: (manual.mangaIds || []).map((id) => mangaById[id]).filter(Boolean)
     };
-  }, [activeCollectionId, smartCollections, allMangas, persisted, mangaById]);
+  }, [activeCollectionId, smartCollections, smartResults, persisted?.collections, mangaById]);
 
   useEffect(() => {
     onVisibleSelectionChange?.({
@@ -580,7 +614,7 @@ function CollectionsView({
           collection={activeCollection.collection}
           mangas={activeCollection.mangas}
           onBack={() => setActiveCollectionId(null)}
-          onOpenManga={onOpenManga}
+          onOpenManga={activeCollection.collection.id === 'smart-continue' ? onResumeManga || onOpenManga : onOpenManga}
           onOpenMangaInBackgroundTab={onOpenMangaInBackgroundTab}
           onToggleFavorite={onToggleFavorite}
           onEditCollection={() => {
@@ -627,7 +661,7 @@ function CollectionsView({
             initial={editingSmartCollection}
             tags={tagList}
             collections={manualCollections}
-            mangas={activeCollection.mangas}
+            mangas={smartMangas}
             onClose={() => setEditingSmartCollection(null)}
             onSubmit={(collection) => {
               onSaveSmartCollection?.(collection);
@@ -689,13 +723,13 @@ function CollectionsView({
       ) : (
         <div className="collection-showcase-grid">
           {smartCollections.map((collection) => {
-            const mangas = resolveSmartCollection(allMangas, collection, persisted);
+            const mangas = smartResults.get(collection.id);
             return (
               <CollectionCard
                 key={collection.id}
                 collection={{ ...collection, isSmart: true }}
                 mangas={mangas}
-                count={smartCounts[collection.id] ?? mangas.length}
+                count={mangas.length}
                 pinned={isPinActive(sidebarPins, 'smart-collection', collection.id)}
                 onOpen={setActiveCollectionId}
                 onContextMenu={onContextMenu}
@@ -723,7 +757,7 @@ function CollectionsView({
           initial={editingSmartCollection.id ? editingSmartCollection : null}
           tags={tagList}
           collections={manualCollections}
-          mangas={allMangas}
+          mangas={smartMangas}
           onClose={() => setEditingSmartCollection(null)}
           onSubmit={(collection) => {
             onSaveSmartCollection?.(collection);

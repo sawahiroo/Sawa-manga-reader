@@ -15,11 +15,13 @@ function runHeavyIoTask(task, payload = {}, options = {}) {
   return new Promise((resolve, reject) => {
     const WorkerImpl = options.WorkerImpl || Worker;
     const worker = new WorkerImpl(path.join(__dirname, 'heavyIoWorker.cjs'), {
-      workerData: { task, payload }
+      workerData: { task, payload },
+      resourceLimits: options.resourceLimits
     });
     let settled = false;
     let cancellationTimer = null;
     let abortTimer = null;
+    let abortError = null;
     let resolveFinished;
     const finished = new Promise((done) => { resolveFinished = done; });
     const record = {
@@ -29,24 +31,28 @@ function runHeavyIoTask(task, payload = {}, options = {}) {
     };
     activeWorkerRecords.add(record);
 
-    const finish = (callback, value, terminate = true) => {
+    const finish = async (callback, value, terminate = true) => {
       if (settled) return;
       settled = true;
       if (cancellationTimer) clearInterval(cancellationTimer);
       if (abortTimer) clearTimeout(abortTimer);
       options.signal?.removeEventListener?.('abort', signalAbortHandler);
+      if (terminate) {
+        try { await worker.terminate(); } catch (_error) {}
+      }
       activeWorkerRecords.delete(record);
       resolveFinished();
-      callback(value);
-      if (terminate) Promise.resolve(worker.terminate()).catch(() => {});
+      if (abortError || options.signal?.aborted) reject(abortError || createAbortError());
+      else callback(value);
     };
 
     const requestAbort = (reason = 'Heavy I/O task aborted.', timeoutMs = options.abortTimeoutMs) => {
       if (settled || abortTimer) return;
+      abortError = createAbortError(reason);
       try { worker.postMessage({ type: 'cancel' }); } catch (_error) {}
       const boundedTimeout = Math.max(25, Math.min(2000, Number(timeoutMs) || 500));
       abortTimer = setTimeout(() => {
-        finish(reject, createAbortError(reason));
+        finish(reject, abortError);
       }, boundedTimeout);
       if (typeof abortTimer.unref === 'function') abortTimer.unref();
     };
@@ -64,7 +70,11 @@ function runHeavyIoTask(task, payload = {}, options = {}) {
         return;
       }
       if (message?.type === 'result') finish(resolve, message.result);
-      if (message?.type === 'error') finish(reject, new Error(message.error || 'Heavy I/O worker failed.'));
+      if (message?.type === 'error') {
+        const error = new Error(message.error || 'Heavy I/O worker failed.');
+        if (typeof message.code === 'string') error.code = message.code;
+        finish(reject, error);
+      }
     });
     worker.once('error', (error) => finish(reject, error));
     worker.once('exit', (code) => {

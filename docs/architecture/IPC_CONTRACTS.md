@@ -12,6 +12,14 @@ Les familles bibliothèque, médias et sauvegarde opèrent sur des chemins locau
 
 Sur la branche de migration, les entrées du desktop et de l’assistant partagent la [garde IPC](../../electron/ipc/rendererBoundary.cjs). Les noms et les charges utiles de référence restent décrits dans les tables ci-dessous. Le [contrat des médias](../../packages/contracts/media.d.cts) décrit les entrées et les résultats des quatre premiers canaux extraits. Les contrôles d’exécution sont dans [le module de contrat](../../packages/contracts/media.cjs) et les handlers dans [le contrôleur média](../../electron/ipc/mediaHandlers.cjs).
 
+LIB-002 ajoute `library:getEditionCompleteness`, appelé par `getEditionCompleteness(mangaId)` dans le preload. Le main résout un identifiant exact dans la bibliothèque publique du profil courant, puis lit le lien de l’édition et vérifie le catalogue à la demande. Le rapport contient l’état de la source, les ruptures locales et, lorsque le catalogue est exploitable, une comparaison par langue. [Handler](../../electron/main.cjs) [Vérifications](../testing/TEST_RESULTS.md#library-tools--complétude-lib-002--11-décembre-2026)
+
+ORG-001 ajoute `organizer:simulateNaming`, exposé par `simulateNaming(input)` dans le preload. Le main résout les identifiants de série et de catégorie dans la bibliothèque publique du profil, puis calcule le plan. Le client peut renvoyer `confirmationFingerprint` pour recalculer la simulation et recevoir `validated`, `stale` ou `blocked`. Le canal retourne la prévisualisation et ne déclenche aucune opération sur la bibliothèque physique. [Service de simulation](../../electron/services/namingPlan.cjs)
+
+ORG-002 ajoute `organizer:run`, `organizer:list` et `organizer:cancel`. Une exécution requiert l’empreinte validée dans la session et une nouvelle simulation calculée côté main. L’annulation et la récupération désignent une transaction connue du profil, sans chemin fourni par le renderer. L’orchestrateur sérialise les travaux de fichiers. Le journal conserve les intentions de renommage avant la mutation et distingue la restauration du commit des références. [Journal et reprise](../../electron/services/organizerTransaction.cjs)
+
+READ-003 expose `getReaderOcrText(chapterId, pageIndex)` sur le canal `ocr:getReaderText`. Le main résout le chapitre par son identifiant d’emplacement, vérifie son accès dans la politique média puis interroge la base dérivée du profil. La réponse contient le texte déjà indexé pour cette page ou une valeur nulle. L’indexation utilise le travail OCR existant. [Handler](../../electron/main.cjs) [Index de pages](../../electron/services/derivedStore.cjs)
+
 - Sawa · 184 entrées (179 requêtes asynchrones), 184 méthodes entrantes repérées et 6 événements sortants.
 - Assistant Windows · 16 entrées (12 requêtes asynchrones), 16 méthodes entrantes repérées et 3 événements sortants.
 

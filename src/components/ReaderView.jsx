@@ -1,22 +1,24 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { buildDoubleSpreadRanges, buildMangaJPSpreadRanges, findClosestWebtoonAnchor } from '../utils/reader.js';
+import { adjacentChapters, buildReadingProgress, createReadingLayout, getReaderPages, resolveReaderMode } from '../reader/readingEngine.js';
+import { measureLeadingPage, pageTop, scrollWebtoonWithCommand } from '../reader/viewport.js';
+import { useReaderPlayback } from '../reader/useReaderPlayback.js';
+import { useReaderCommands } from '../reader/useReaderCommands.js';
+import { ReaderPlaybackButton, ReaderPlaybackSpeed } from '../reader/ReaderPlaybackControls.jsx';
+import { ReaderOcrButton, ReaderOcrPanel, ReaderPosition } from '../reader/ReaderAccessibility.jsx';
+import { hasReaderControlFocus, useReaderFocus } from '../reader/useReaderFocus.js';
+import { useWebtoonViewport } from '../reader/useWebtoonViewport.js';
+import { useChapterPrefetch } from '../reader/useChapterPrefetch.js';
+import { useReaderProgressReporter } from '../reader/useReaderProgressReporter.js';
 import { isWebtoonAtEnd, useContinuousReading } from '../utils/useContinuousReading.js';
-import {
-  createPanelFromDrag,
-  getPagePanels,
-  normalizePanelMap,
-  replacePagePanels
-} from '../utils/guidedView.js';
+import { ReaderVisionButton, ReaderVisionPanel, useVisionVariants } from '../reader/VisionReader.jsx';
 import MediaAsset from './MediaAsset.jsx';
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  EditIcon,
   BookIcon,
   FullscreenIcon,
   LayoutGridIcon,
-  LayersIcon,
   ScrollIcon,
   SettingsIcon,
   PinIcon,
@@ -129,6 +131,7 @@ function ReaderView({
   chapters = [],
   annotations = [],
   experimentalFeatures = {},
+  visionAllowed = false,
   focusToken,
   initialPageIndex,
   initialReaderState,
@@ -139,83 +142,67 @@ function ReaderView({
   preferredZoom = 1,
   autoHideUI = false,
   autoNextChapter = false,
+  playbackSettings,
+  onPlaybackSettingsChange,
+  shortcuts,
+  inputBlocked,
   controlsHideMs = AUTO_HIDE_DELAY,
   visualVariant = 'classic',
   onExit,
   onOpenChapter,
+  onPrefetchChapterPages,
   onUpdateProgress,
   onAddAnnotation,
   onDeleteAnnotation,
   onContextMenu
 }) {
-  const [mode, setMode] = useState(preferredMode || initialReaderState?.mode || 'single');
+  const [mode, setMode] = useState(() => resolveReaderMode(initialReaderState?.mode, preferredMode));
   const [currentPageIndex, setCurrentPageIndex] = useState(initialPageIndex ?? 0);
-  const [zoom, setZoom] = useState(clampZoom(preferredZoom || initialReaderState?.zoom || 1));
+  const [zoom, setZoom] = useState(clampZoom(initialReaderState?.zoom || preferredZoom || 1));
   const [uiHidden, setUiHidden] = useState(false);
-  const [fitMode, setFitMode] = useState(preferredFitMode || initialReaderState?.fitMode || 'fit-width');
+  const [fitMode, setFitMode] = useState(initialReaderState?.fitMode || preferredFitMode || 'fit-width');
   const [notesOpen, setNotesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ocrOpen, setOcrOpen] = useState(false);
+  const [visionOpen, setVisionOpen] = useState(false);
+  const vision = useVisionVariants();
   const [noteDraft, setNoteDraft] = useState('');
-  const [webtoonScrollState, setWebtoonScrollState] = useState({
-    top: Number(initialReaderState?.scrollTop || 0),
-    ratio: Number(initialReaderState?.scrollRatio || 0),
-    anchorPageIndex: Number.isFinite(Number(initialReaderState?.anchorPageIndex))
-      ? Number(initialReaderState.anchorPageIndex)
-      : Number(initialPageIndex || 0),
-    intraPageOffset: Number(initialReaderState?.intraPageOffset || 0)
-  });
   const [readerNotice, setReaderNotice] = useState(entryNotice || '');
   const [visualDrawerOpen, setVisualDrawerOpen] = useState(false);
   const [visualScope, setVisualScope] = useState('global');
   const [globalVisualPrefs, setGlobalVisualPrefs] = useState(DEFAULT_VISUAL_PREFS);
   const [mangaVisualPrefs, setMangaVisualPrefs] = useState(null);
   const [comparePreviewActive, setComparePreviewActive] = useState(false);
-  const [guidedMode, setGuidedMode] = useState(false);
-  const [guidedEditMode, setGuidedEditMode] = useState(false);
-  const [guidedPanelMap, setGuidedPanelMap] = useState(() => normalizePanelMap());
-  const [guidedSelectionIndex, setGuidedSelectionIndex] = useState(0);
-  const [guidedDraftPanel, setGuidedDraftPanel] = useState(null);
-  const [guidedSaveState, setGuidedSaveState] = useState('idle');
   const shellRef = useRef(null);
   const webtoonContainerRef = useRef(null);
-  const webtoonRestoreRef = useRef({ phase: 'pending', userInteracted: false });
-  const latestProgressRef = useRef(null);
-  const onUpdateProgressRef = useRef(onUpdateProgress);
   const furthestPageIndexRef = useRef(Math.max(
     Number(initialReaderState?.furthestPageIndex || 0),
     Number(initialPageIndex || 0)
   ));
   const autoHideTimerRef = useRef(null);
   const manualUiHiddenRef = useRef(false);
-  const preloadedPagesRef = useRef(null);
-  const preloadedChapterIdRef = useRef(null);
   const visualSaveTimersRef = useRef({ global: null, manga: null });
-  const guidedSaveTimerRef = useRef(null);
-  const guidedSurfaceRef = useRef(null);
-  const guidedDragRef = useRef(null);
-
-  const safePages = Array.isArray(chapter.pages) ? chapter.pages : [];
-  const spreads = useMemo(() => buildDoubleSpreadRanges(safePages.length), [safePages.length]);
-  const mangaJPSpreads = useMemo(() => buildMangaJPSpreadRanges(safePages.length), [safePages.length]);
+  const originalPages = getReaderPages(chapter);
+  const safePages = vision.displayPages(originalPages);
+  const layout = useMemo(() => createReadingLayout(safePages.length, mode, { coverAlone: true }), [safePages.length, mode]);
+  const frame = layout.frameAt(currentPageIndex);
+  const webtoonPosition = useWebtoonViewport({ enabled: mode === 'webtoon', rootRef: webtoonContainerRef,
+    pageCount: safePages.length, pageIndex: currentPageIndex, entryState: initialReaderState,
+    intent: readerIntent, entryKey: chapter.id + ':' + (readerIntent?.token || ''),
+    measureVisiblePage: measureLeadingPage, onPageChange: setCurrentPageIndex });
+  const panelId = visionOpen && visionAllowed ? 'reader-vision-panel' : ocrOpen ? 'reader-ocr-panel' : notesOpen ? 'reader-notes-panel'
+    : settingsOpen ? 'reader-horizon-settings' : null;
+  const rememberOpener = useReaderFocus(shellRef, { ready: safePages.length > 0, panelId, blocked: inputBlocked });
+  const playbackControlsOpen = panelId || visualDrawerOpen;
+  const playback = useReaderPlayback({
+    mode, layout, pageIndex: currentPageIndex, rootRef: webtoonContainerRef,
+    ready: mode !== 'webtoon' || Boolean(webtoonPosition),
+    blocked: inputBlocked || playbackControlsOpen,
+    settings: playbackSettings, onSettingsChange: onPlaybackSettingsChange, onTurn: setCurrentPageIndex
+  });
   const visualReaderEnabled = Boolean(experimentalFeatures?.visualReader);
-  const guidedViewEnabled = Boolean(experimentalFeatures?.guidedView);
   const mangaVisualRef = manga?.contentId || manga?.id || null;
-  const chapterGuidedRef = chapter?.contentId || chapter?.id || null;
-  const chapterIndex = useMemo(() => chapters.findIndex((item) => item.id === chapter.id), [chapters, chapter.id]);
-  const previousChapter = chapterIndex > 0 ? chapters[chapterIndex - 1] : null;
-  const nextChapter = chapterIndex >= 0 && chapterIndex < chapters.length - 1 ? chapters[chapterIndex + 1] : null;
-
-  const currentSpreadIndex = useMemo(() => {
-    if (currentPageIndex === 0) return 0;
-    const normalizedStart = currentPageIndex % 2 === 0 ? currentPageIndex - 1 : currentPageIndex;
-    return spreads.findIndex((range) => range.start === normalizedStart);
-  }, [currentPageIndex, spreads]);
-
-  const currentMangaJPSpreadIndex = useMemo(() => {
-    if (currentPageIndex === 0) return 0;
-    const normalizedStart = currentPageIndex % 2 === 0 ? currentPageIndex - 1 : currentPageIndex;
-    return mangaJPSpreads.findIndex((range) => range.start === normalizedStart);
-  }, [currentPageIndex, mangaJPSpreads]);
+  const { previousChapter, nextChapter } = useMemo(() => adjacentChapters(chapters, chapter), [chapters, chapter.id, chapter.contentId]);
 
   const chaptersReadCount = useMemo(() => {
     return chapters.filter((ch) => ch.isRead).length;
@@ -238,22 +225,8 @@ function ReaderView({
   const visualStatusLabel = activeVisualPrefs.enabled
     ? `${getVisualPresetLabel(activeVisualPrefs.preset)}${visualScope === 'manga' ? ' · ce manga' : ' · global'}`
     : 'Desactive';
-  const currentGuidedPanels = useMemo(
-    () => getPagePanels(guidedPanelMap, currentPageIndex),
-    [guidedPanelMap, currentPageIndex]
-  );
-  const currentGuidedPanel = currentGuidedPanels[guidedSelectionIndex] || null;
-  const guidedModeAvailable = guidedViewEnabled && mode === 'single';
-  const guidedStatusLabel = guidedMode
-    ? (currentGuidedPanels.length > 0 ? `Case ${guidedSelectionIndex + 1}/${currentGuidedPanels.length}` : 'Aucune case')
-    : 'Desactive';
-  const canGoPreviousSingle = guidedMode && mode === 'single' && currentGuidedPanels.length > 0
-    ? (guidedSelectionIndex > 0 || currentPageIndex > 0)
-    : currentPageIndex > 0;
-  const canGoNextSingle = guidedMode && mode === 'single' && currentGuidedPanels.length > 0
-    ? (guidedSelectionIndex < currentGuidedPanels.length - 1 || currentPageIndex < safePages.length - 1)
-    : currentPageIndex < safePages.length - 1;
-
+  const canGoPreviousSingle = currentPageIndex > 0;
+  const canGoNextSingle = currentPageIndex < safePages.length - 1;
 
   const openNextChapter = useCallback(() => {
     if (nextChapter) onOpenChapter?.(nextChapter.id);
@@ -264,25 +237,16 @@ function ReaderView({
   }, [previousChapter, onOpenChapter]);
 
   useLayoutEffect(() => {
-    setMode(preferredMode || 'single');
+    setMode(resolveReaderMode(initialReaderState?.mode, preferredMode));
     setCurrentPageIndex(initialPageIndex ?? 0);
-    setZoom(clampZoom(preferredZoom || 1));
-    setFitMode(preferredFitMode || 'fit-width');
+    setZoom(clampZoom(initialReaderState?.zoom || preferredZoom || 1));
+    setFitMode(initialReaderState?.fitMode || preferredFitMode || 'fit-width');
     setUiHidden(manualUiHiddenRef.current);
     setNoteDraft('');
-    setWebtoonScrollState({
-      top: Number(initialReaderState?.scrollTop || 0),
-      ratio: Number(initialReaderState?.scrollRatio || 0),
-      anchorPageIndex: Number.isFinite(Number(initialReaderState?.anchorPageIndex))
-        ? Number(initialReaderState.anchorPageIndex)
-        : Number(initialPageIndex || 0),
-      intraPageOffset: Number(initialReaderState?.intraPageOffset || 0)
-    });
     furthestPageIndexRef.current = Math.max(
       Number(initialReaderState?.furthestPageIndex || 0),
       Number(initialPageIndex || 0)
     );
-    webtoonRestoreRef.current = { phase: 'pending', userInteracted: false };
     setReaderNotice(entryNotice || '');
     // Progress updates are mirrored back into initialPageIndex/initialReaderState by
     // the active tab. They must not re-arm the entry restoration while the user is
@@ -292,10 +256,6 @@ function ReaderView({
     chapter.id,
     readerIntent?.token
   ]);
-
-  useEffect(() => {
-    onUpdateProgressRef.current = onUpdateProgress;
-  }, [onUpdateProgress]);
 
   useEffect(() => {
     furthestPageIndexRef.current = Math.max(furthestPageIndexRef.current, currentPageIndex);
@@ -321,14 +281,14 @@ function ReaderView({
       return;
     }
     setUiHidden(false);
-    if (autoHideUI && !settingsOpen && !notesOpen && !visualDrawerOpen && !guidedEditMode) {
+    if (autoHideUI && !playbackControlsOpen) {
       autoHideTimerRef.current = setTimeout(() => {
-        if (!manualUiHiddenRef.current) {
+        if (!manualUiHiddenRef.current && !hasReaderControlFocus(shellRef.current)) {
           setUiHidden(true);
         }
       }, Math.max(1000, Math.min(10000, Number(controlsHideMs) || AUTO_HIDE_DELAY)));
     }
-  }, [autoHideUI, clearAutoHideTimer, controlsHideMs, guidedEditMode, notesOpen, settingsOpen, visualDrawerOpen]);
+  }, [autoHideUI, clearAutoHideTimer, controlsHideMs, playbackControlsOpen]);
 
   useEffect(() => {
     if (!autoHideUI) {
@@ -352,26 +312,7 @@ function ReaderView({
     };
   }, [resetAutoHideTimer, clearAutoHideTimer, autoHideUI]);
 
-  // Chapter preloading: preload next chapter pages when within last 3 pages
-  useEffect(() => {
-    if (!nextChapter || !safePages.length) return;
-    const pagesRemaining = safePages.length - 1 - currentPageIndex;
-    if (pagesRemaining <= 3 && preloadedChapterIdRef.current !== nextChapter.id) {
-      preloadedChapterIdRef.current = nextChapter.id;
-      window.mangaAPI.getChapterPages(nextChapter.path).then((pages) => {
-        preloadedPagesRef.current = pages;
-      }).catch(() => {
-        // Silently fail preloading
-        preloadedPagesRef.current = null;
-      });
-    }
-  }, [currentPageIndex, safePages.length, nextChapter]);
-
-  // Reset preloaded pages when chapter changes
-  useEffect(() => {
-    preloadedPagesRef.current = null;
-    preloadedChapterIdRef.current = null;
-  }, [chapter.id]);
+  useChapterPrefetch(nextChapter, safePages.length > 0 && currentPageIndex >= safePages.length - 4, onPrefetchChapterPages);
 
   useEffect(() => {
     if (!visualReaderEnabled) {
@@ -405,134 +346,6 @@ function ReaderView({
       if (timer) window.clearTimeout(timer);
     });
   }, []);
-
-  useEffect(() => {
-    if (!guidedViewEnabled) {
-      setGuidedMode(false);
-      setGuidedEditMode(false);
-      setGuidedPanelMap(normalizePanelMap({}, chapterGuidedRef || ''));
-      setGuidedSelectionIndex(0);
-      return undefined;
-    }
-
-    let cancelled = false;
-    window.mangaAPI.getPanelMap(chapterGuidedRef).then((storedMap) => {
-      if (cancelled) return;
-      setGuidedPanelMap(normalizePanelMap(storedMap || {}, chapterGuidedRef || ''));
-      setGuidedSelectionIndex(0);
-      setGuidedSaveState('idle');
-    }).catch(() => {
-      if (cancelled) return;
-      setGuidedPanelMap(normalizePanelMap({}, chapterGuidedRef || ''));
-      setGuidedSelectionIndex(0);
-      setGuidedSaveState('idle');
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [guidedViewEnabled, chapterGuidedRef]);
-
-  useEffect(() => {
-    if (mode !== 'single') {
-      setGuidedMode(false);
-      setGuidedEditMode(false);
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    setGuidedSelectionIndex(0);
-  }, [currentPageIndex, chapterGuidedRef]);
-
-  useEffect(() => {
-    setGuidedSelectionIndex((value) => {
-      if (currentGuidedPanels.length === 0) return 0;
-      return Math.min(value, currentGuidedPanels.length - 1);
-    });
-  }, [currentGuidedPanels.length]);
-
-  useEffect(() => () => {
-    if (guidedSaveTimerRef.current) {
-      window.clearTimeout(guidedSaveTimerRef.current);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (mode !== 'webtoon' || !safePages.length) return undefined;
-    const container = webtoonContainerRef.current;
-    if (!container || webtoonRestoreRef.current.phase !== 'pending') return undefined;
-
-    let rafId = null;
-    let fallbackTimer = null;
-    let attempts = 0;
-
-    const stopRestoring = () => {
-      webtoonRestoreRef.current = { phase: 'interaction', userInteracted: true };
-    };
-    container.addEventListener('wheel', stopRestoring, { passive: true, once: true });
-    container.addEventListener('pointerdown', stopRestoring, { passive: true, once: true });
-    container.addEventListener('touchstart', stopRestoring, { passive: true, once: true });
-
-    const applyScroll = ({ allowFallback = false } = {}) => {
-      if (webtoonRestoreRef.current.userInteracted) return true;
-      const requestedPage = Math.max(0, Math.min(
-        safePages.length - 1,
-        Number(readerIntent?.kind === 'exact-page' || readerIntent?.kind === 'restart'
-          ? initialPageIndex
-          : (initialReaderState?.anchorPageIndex ?? initialPageIndex)) || 0
-      ));
-      const pageElement = container.querySelector(`[data-page-index="${requestedPage}"]`);
-      const hasPageAnchor = pageElement && (
-        readerIntent?.kind === 'exact-page'
-        || readerIntent?.kind === 'restart'
-        || Number.isFinite(Number(initialReaderState?.anchorPageIndex))
-      );
-      // Images can be measured after the reader itself has mounted. Restoring a
-      // later page while its offset is still zero would incorrectly validate page 1.
-      if (hasPageAnchor && requestedPage > 0 && Number(pageElement?.offsetTop || 0) <= 0 && !allowFallback) {
-        return false;
-      }
-      webtoonRestoreRef.current.phase = 'measured';
-      const maxScrollable = Math.max(0, container.scrollHeight - container.clientHeight);
-      const targetTop = hasPageAnchor
-        ? Math.max(0, Number(pageElement.offsetTop || 0) + (
-          readerIntent?.kind === 'normal' ? Number(initialReaderState?.intraPageOffset || 0) : 0
-        ))
-        : (maxScrollable > 0
-          ? Math.round(maxScrollable * Math.max(0, Math.min(1, Number(initialReaderState?.scrollRatio || 0))))
-          : Math.max(0, Number(initialReaderState?.scrollTop || 0)));
-      const previousScrollBehavior = container.style.scrollBehavior;
-      container.style.scrollBehavior = 'auto';
-      container.scrollTop = targetTop;
-      window.requestAnimationFrame(() => {
-        if (container.isConnected) container.style.scrollBehavior = previousScrollBehavior;
-      });
-      setCurrentPageIndex(requestedPage);
-      webtoonRestoreRef.current = { phase: 'restored', userInteracted: false };
-      setWebtoonScrollState((previous) => ({ ...previous, atEnd: isWebtoonAtEnd(container) }));
-      return true;
-    };
-
-    const restoreWhenMeasured = () => {
-      rafId = null;
-      if (webtoonRestoreRef.current.phase !== 'pending') return;
-      attempts += 1;
-      if (applyScroll()) return;
-      if (attempts < 300) rafId = window.requestAnimationFrame(restoreWhenMeasured);
-    };
-    rafId = window.requestAnimationFrame(restoreWhenMeasured);
-    fallbackTimer = window.setTimeout(() => {
-      if (webtoonRestoreRef.current.phase === 'pending') applyScroll({ allowFallback: true });
-    }, 5000);
-
-    return () => {
-      if (rafId != null) window.cancelAnimationFrame(rafId);
-      if (fallbackTimer != null) window.clearTimeout(fallbackTimer);
-      container.removeEventListener('wheel', stopRestoring);
-      container.removeEventListener('pointerdown', stopRestoring);
-      container.removeEventListener('touchstart', stopRestoring);
-    };
-  }, [mode, chapter.id, initialPageIndex, initialReaderState?.anchorPageIndex, readerIntent?.kind, readerIntent?.token, safePages.length]);
 
   const increaseZoom = () => setZoom((value) => clampZoom(value + ZOOM_STEP));
   const decreaseZoom = () => setZoom((value) => clampZoom(value - ZOOM_STEP));
@@ -617,229 +430,27 @@ function ReaderView({
     return nextStyle;
   }, [visualReaderEnabled, activeVisualPrefs, comparePreviewActive, visualFilter]);
 
-  const persistGuidedPanelMap = useCallback((nextMap) => {
-    const normalizedMap = normalizePanelMap(nextMap, chapterGuidedRef || '');
-    setGuidedPanelMap(normalizedMap);
-    setGuidedSaveState('saving');
-
-    if (guidedSaveTimerRef.current) {
-      window.clearTimeout(guidedSaveTimerRef.current);
-    }
-
-    guidedSaveTimerRef.current = window.setTimeout(() => {
-      window.mangaAPI.savePanelMap(chapterGuidedRef, normalizedMap).then((response) => {
-        setGuidedPanelMap(normalizePanelMap(response?.panelMap || normalizedMap, chapterGuidedRef || ''));
-        setGuidedSaveState('saved');
-      }).catch(() => {
-        setGuidedSaveState('error');
-      });
-    }, 180);
-  }, [chapterGuidedRef]);
-
-  const handleToggleGuidedMode = useCallback(() => {
-    if (mode !== 'single') {
-      setMode('single');
-    }
-    setGuidedMode((value) => {
-      const nextValue = !value;
-      if (!nextValue) setGuidedEditMode(false);
-      return nextValue;
-    });
-  }, [mode]);
-
-  const handleToggleGuidedEditMode = useCallback(() => {
-    if (mode !== 'single') {
-      setMode('single');
-    }
-    setGuidedMode(true);
-    setGuidedEditMode((value) => !value);
-  }, [mode]);
-
-  const handleSelectGuidedPanel = useCallback((panelId) => {
-    const nextIndex = currentGuidedPanels.findIndex((panel) => panel.id === panelId);
-    if (nextIndex >= 0) {
-      setGuidedMode(true);
-      setGuidedSelectionIndex(nextIndex);
-    }
-  }, [currentGuidedPanels]);
-
-  const handleDeleteSelectedGuidedPanel = useCallback(() => {
-    if (!currentGuidedPanel) return;
-    const nextPanels = currentGuidedPanels.filter((panel) => panel.id !== currentGuidedPanel.id);
-    persistGuidedPanelMap(replacePagePanels(guidedPanelMap, currentPageIndex, nextPanels));
-    setGuidedSelectionIndex((value) => Math.max(0, Math.min(value, nextPanels.length - 1)));
-  }, [currentGuidedPanel, currentGuidedPanels, guidedPanelMap, currentPageIndex, persistGuidedPanelMap]);
-
-  const handleClearGuidedPage = useCallback(() => {
-    if (currentGuidedPanels.length === 0) return;
-    persistGuidedPanelMap(replacePagePanels(guidedPanelMap, currentPageIndex, []));
-    setGuidedSelectionIndex(0);
-  }, [currentGuidedPanels.length, guidedPanelMap, currentPageIndex, persistGuidedPanelMap]);
-
-  const finishGuidedDrag = useCallback((clientX, clientY, shouldCommit = true) => {
-    const drag = guidedDragRef.current;
-    guidedDragRef.current = null;
-    setGuidedDraftPanel(null);
-
-    if (!shouldCommit || !drag) return;
-
-    const nextPanel = createPanelFromDrag(
-      { x: drag.startX, y: drag.startY },
-      { x: clientX, y: clientY },
-      drag.bounds,
-      currentGuidedPanels.length
-    );
-
-    if (!nextPanel) return;
-
-    const nextPanels = [...currentGuidedPanels, nextPanel];
-    persistGuidedPanelMap(replacePagePanels(guidedPanelMap, currentPageIndex, nextPanels));
-    setGuidedMode(true);
-    setGuidedSelectionIndex(nextPanels.length - 1);
-  }, [currentGuidedPanels, guidedPanelMap, currentPageIndex, persistGuidedPanelMap]);
-
-  const updateGuidedDraft = useCallback((clientX, clientY) => {
-    const drag = guidedDragRef.current;
-    if (!drag) return;
-
-    const draft = createPanelFromDrag(
-      { x: drag.startX, y: drag.startY },
-      { x: clientX, y: clientY },
-      drag.bounds,
-      currentGuidedPanels.length
-    );
-
-    setGuidedDraftPanel(draft);
-  }, [currentGuidedPanels.length]);
-
-  const handleGuidedOverlayPointerDown = useCallback((event) => {
-    if (!guidedEditMode) return;
-    if (event.button !== 0) return;
-    const bounds = guidedSurfaceRef.current?.getBoundingClientRect();
-    if (!bounds) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    guidedDragRef.current = {
-      startX: event.clientX,
-      startY: event.clientY,
-      bounds
-    };
-    updateGuidedDraft(event.clientX, event.clientY);
-  }, [guidedEditMode, updateGuidedDraft]);
-
-  useEffect(() => {
-    if (!guidedEditMode) {
-      guidedDragRef.current = null;
-      setGuidedDraftPanel(null);
-      return undefined;
-    }
-
-    const handlePointerMove = (event) => updateGuidedDraft(event.clientX, event.clientY);
-    const handlePointerUp = (event) => finishGuidedDrag(event.clientX, event.clientY, true);
-    const handlePointerCancel = () => finishGuidedDrag(0, 0, false);
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerCancel);
-
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerCancel);
-    };
-  }, [guidedEditMode, updateGuidedDraft, finishGuidedDrag]);
-
-  const scrollWebtoonByViewport = useCallback((direction) => {
+  const scrollWebtoonByViewport = useCallback((direction, amount) => {
+    playback.pause();
     const container = webtoonContainerRef.current;
-    if (!container) return;
-    const isAtTop = container.scrollTop <= 1;
-    const maxScrollable = Math.max(0, container.scrollHeight - container.clientHeight);
-    const isAtBottom = container.scrollTop >= (maxScrollable - 1);
-    if (direction > 0 && isAtBottom) {
-      openNextChapter();
-      return;
-    }
-    if (direction < 0 && isAtTop) {
-      openPreviousChapter();
-      return;
-    }
-    const step = Math.max(120, Math.round(container.clientHeight * 0.9));
-    const nextTop = Math.max(0, Math.min(maxScrollable, container.scrollTop + (step * direction)));
-    container.scrollTo({ top: nextTop, behavior: 'smooth' });
-  }, [openNextChapter, openPreviousChapter]);
+    if (!container || !webtoonPosition || scrollWebtoonWithCommand(container, direction, amount)) return;
+    if (direction > 0) openNextChapter();
+    else openPreviousChapter();
+  }, [openNextChapter, openPreviousChapter, playback.pause, webtoonPosition]);
 
-  const scrollPagedModesByViewport = useCallback((direction) => {
-    const container = shellRef.current?.querySelector('.reader-page-wrap, .reader-double-wrap');
-    if (!container) return false;
-    const maxScrollable = Math.max(0, container.scrollHeight - container.clientHeight);
-    if (maxScrollable <= 0) return false;
-    const step = Math.max(120, Math.round(container.clientHeight * 0.9));
-    const nextTop = Math.max(0, Math.min(maxScrollable, container.scrollTop + (step * direction)));
-    if (Math.abs(nextTop - container.scrollTop) < 1) return false;
-    container.scrollTo({ top: nextTop, behavior: 'smooth' });
-    return true;
-  }, []);
-
-  const goToNextPageOrChapter = useCallback(() => {
+  const navigatePageOrChapter = useCallback((direction) => {
+    playback.pause();
     if (!safePages.length) return;
-    const atEnd = currentPageIndex >= safePages.length - 1;
-    if (mode === 'manga-jp') {
-      if (currentMangaJPSpreadIndex >= mangaJPSpreads.length - 1) {
-        openNextChapter();
-        return;
-      }
-      next();
-      return;
+    const result = layout.step(currentPageIndex, direction);
+    if (result.atBoundary) {
+      if (direction > 0) openNextChapter();
+      else openPreviousChapter();
+    } else if (mode !== 'webtoon') {
+      turnPage(direction);
     }
-    if (mode === 'double') {
-      if (currentSpreadIndex >= spreads.length - 1) {
-        openNextChapter();
-        return;
-      }
-      next();
-      return;
-    }
-    if (mode === 'webtoon') {
-      if (atEnd) openNextChapter();
-      return;
-    }
-    if (atEnd) {
-      openNextChapter();
-      return;
-    }
-    next();
-  }, [safePages.length, currentPageIndex, mode, currentMangaJPSpreadIndex, mangaJPSpreads.length, currentSpreadIndex, spreads.length, openNextChapter, guidedMode, currentGuidedPanels.length, guidedSelectionIndex]);
-
-  const goToPreviousPageOrChapter = useCallback(() => {
-    if (!safePages.length) return;
-    const atStart = currentPageIndex <= 0;
-    if (mode === 'manga-jp') {
-      if (currentMangaJPSpreadIndex <= 0) {
-        openPreviousChapter();
-        return;
-      }
-      previous();
-      return;
-    }
-    if (mode === 'double') {
-      if (currentSpreadIndex <= 0) {
-        openPreviousChapter();
-        return;
-      }
-      previous();
-      return;
-    }
-    if (mode === 'webtoon') {
-      if (atStart) openPreviousChapter();
-      return;
-    }
-    if (atStart) {
-      openPreviousChapter();
-      return;
-    }
-    previous();
-  }, [safePages.length, currentPageIndex, mode, currentMangaJPSpreadIndex, currentSpreadIndex, openPreviousChapter, guidedMode, currentGuidedPanels.length, guidedSelectionIndex]);
+  }, [safePages.length, layout, currentPageIndex, mode, openPreviousChapter, openNextChapter, playback.pause]);
+  const goToNextPageOrChapter = () => navigatePageOrChapter(1);
+  const goToPreviousPageOrChapter = () => navigatePageOrChapter(-1);
 
   const toggleUiHidden = useCallback(() => {
     if (uiHidden) {
@@ -850,19 +461,20 @@ function ReaderView({
     }
     manualUiHiddenRef.current = true;
     clearAutoHideTimer();
+    shellRef.current?.focus({ preventScroll: true });
     setUiHidden(true);
   }, [clearAutoHideTimer, resetAutoHideTimer, uiHidden]);
 
   const jumpToPage = useCallback((value) => {
+    playback.pause();
     const targetIndex = Math.max(0, Math.min(safePages.length - 1, Number(value) || 0));
     setCurrentPageIndex(targetIndex);
     if (mode !== 'webtoon') return;
     const container = webtoonContainerRef.current;
     const target = container?.querySelector?.(`[data-page-index="${targetIndex}"]`);
     if (!container || !target) return;
-    webtoonRestoreRef.current = { phase: 'interaction', userInteracted: true };
-    container.scrollTo({ top: Number(target.offsetTop || 0), behavior: 'auto' });
-  }, [mode, safePages.length]);
+    container.scrollTo({ top: pageTop(container, target), behavior: 'instant' });
+  }, [mode, safePages.length, playback.pause]);
 
   const handleSaveAnnotation = useCallback(async () => {
     if (!onAddAnnotation) return;
@@ -881,207 +493,52 @@ function ReaderView({
     onContextMenu?.(event, { type: 'reader', manga, chapter });
   }, [onContextMenu, manga, chapter]);
 
-  useEffect(() => {
-    const listener = (event) => {
-      const target = event.target;
-      const isEditableTarget = target instanceof HTMLElement && (
-        target.isContentEditable ||
-        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
-      );
-      const key = event.key;
-      const lowerKey = typeof key === 'string' ? key.toLowerCase() : '';
-      const isChapterModifier = (event.ctrlKey || event.metaKey || event.altKey) && !event.shiftKey;
-
-      if (isEditableTarget && !isChapterModifier && !['Escape', 'F', 'f', 'H', 'h'].includes(key)) {
-        return;
-      }
-
-      if (isChapterModifier && key === 'ArrowRight') {
-        event.preventDefault();
-        event.stopPropagation();
-        openNextChapter();
-        return;
-      }
-
-      if (isChapterModifier && key === 'ArrowLeft') {
-        event.preventDefault();
-        event.stopPropagation();
-        openPreviousChapter();
-        return;
-      }
-
-      if (mode !== 'webtoon') {
-        if (mode === 'manga-jp') {
-          if (key === 'ArrowLeft') {
-            event.preventDefault();
-            goToNextPageOrChapter();
-            return;
-          }
-          if (key === 'ArrowRight') {
-            event.preventDefault();
-            goToPreviousPageOrChapter();
-            return;
-          }
-        } else {
-          if (key === 'ArrowRight') {
-            event.preventDefault();
-            goToNextPageOrChapter();
-            return;
-          }
-          if (key === 'ArrowLeft') {
-            event.preventDefault();
-            goToPreviousPageOrChapter();
-            return;
-          }
-        }
-      }
-
-      if (lowerKey === 'f') {
-        event.preventDefault();
-        window.mangaAPI.toggleFullScreen();
-        return;
-      }
-      if (key === 'Escape') {
-        event.preventDefault();
-        onExit();
-        return;
-      }
-      if (key === '+' || key === '=') {
-        event.preventDefault();
-        increaseZoom();
-        return;
-      }
-      if (key === '-') {
-        event.preventDefault();
-        decreaseZoom();
-        return;
-      }
-      if (key === '0') {
-        event.preventDefault();
-        resetZoom();
-        return;
-      }
-      if (lowerKey === 'h') {
-        event.preventDefault();
-        toggleUiHidden();
-      }
-    };
-    window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
-  }, [mode, onExit, openNextChapter, openPreviousChapter, goToNextPageOrChapter, goToPreviousPageOrChapter, toggleUiHidden]);
-
-  useEffect(() => {
-    if (!safePages.length) return undefined;
-    const payload = {
-      mangaId: manga.id,
-      chapterId: chapter.id,
-      pageIndex: currentPageIndex,
-      furthestPageIndex: Math.max(furthestPageIndexRef.current, currentPageIndex),
-      pageCount: chapter.pageCount,
-      mode,
-      fitMode,
-      zoom,
-      scrollTop: mode === 'webtoon' ? webtoonScrollState.top : 0,
-      scrollRatio: mode === 'webtoon' ? webtoonScrollState.ratio : 0,
-      anchorPageIndex: mode === 'webtoon' ? webtoonScrollState.anchorPageIndex : currentPageIndex,
-      intraPageOffset: mode === 'webtoon' ? webtoonScrollState.intraPageOffset : 0
-    };
-    latestProgressRef.current = payload;
-    const timeout = window.setTimeout(() => {
-      onUpdateProgress?.(payload);
-    }, 180);
-
-    return () => window.clearTimeout(timeout);
-  }, [manga.id, chapter.id, currentPageIndex, chapter.pageCount, mode, fitMode, zoom, webtoonScrollState, safePages.length, onUpdateProgress]);
-
-  useEffect(() => () => {
-    if (latestProgressRef.current) {
-      onUpdateProgressRef.current?.(latestProgressRef.current, { immediate: true });
-    }
-  }, []);
-
-  useEffect(() => {
-    const flushLatestPosition = () => {
-      if (latestProgressRef.current) onUpdateProgressRef.current?.(latestProgressRef.current, { immediate: true });
-    };
-    window.addEventListener('blur', flushLatestPosition);
-    return () => window.removeEventListener('blur', flushLatestPosition);
-  }, []);
-
-  useEffect(() => {
-    if (mode !== 'webtoon' || !safePages.length) return undefined;
-    const container = webtoonContainerRef.current;
-    if (!container) return undefined;
-
-    // Keep progress updates to one anchor calculation per animation frame.
-    let rafId = null;
-    const measure = () => {
-      rafId = null;
-      // The DOM starts at scrollTop 0 even when a saved location exists. Do not
-      // publish that transient value while the one-shot restoration is pending.
-      if (webtoonRestoreRef.current.phase === 'pending' || webtoonRestoreRef.current.phase === 'measured') return;
-      const anchorElement = findClosestWebtoonAnchor(container.querySelectorAll('[data-page-index]'), 120);
-      const bestIndex = Number(anchorElement?.dataset.pageIndex || 0);
-      const maxScrollable = Math.max(0, container.scrollHeight - container.clientHeight);
-      const currentTop = container.scrollTop || 0;
-      setCurrentPageIndex(bestIndex);
-      setWebtoonScrollState({
-        top: currentTop,
-        ratio: maxScrollable > 0 ? currentTop / maxScrollable : 0,
-        atEnd: isWebtoonAtEnd(container),
-        anchorPageIndex: bestIndex,
-        intraPageOffset: Math.max(0, currentTop - Number(anchorElement?.offsetTop || 0))
-      });
-    };
-    const handleScroll = () => {
-      if (rafId != null) return;
-      rafId = window.requestAnimationFrame(measure);
-    };
-
-    container.addEventListener('scroll', handleScroll, { passive: true });
-    measure();
-    return () => {
-      container.removeEventListener('scroll', handleScroll);
-      if (rafId != null) window.cancelAnimationFrame(rafId);
-    };
-  }, [mode, chapter.id, zoom, safePages.length]);
-
-  function next() {
-    if (!safePages.length) return;
-    if (guidedMode && mode === 'single' && currentGuidedPanels.length > 0 && guidedSelectionIndex < currentGuidedPanels.length - 1) {
-      setGuidedSelectionIndex((value) => Math.min(value + 1, currentGuidedPanels.length - 1));
-      return;
-    }
-    if (mode === 'double') {
-      const nextSpread = spreads[Math.min(currentSpreadIndex + 1, spreads.length - 1)];
-      if (nextSpread) setCurrentPageIndex(nextSpread.start);
-      return;
-    }
-    if (mode === 'manga-jp') {
-      const nextSpread = mangaJPSpreads[Math.min(currentMangaJPSpreadIndex + 1, mangaJPSpreads.length - 1)];
-      if (nextSpread) setCurrentPageIndex(nextSpread.start);
-      return;
-    }
-    setCurrentPageIndex((value) => Math.min(value + 1, safePages.length - 1));
+  function toggleReaderPanel(event, panel) {
+    rememberOpener(event);
+    setSettingsOpen(panel === 'settings' && !settingsOpen);
+    setNotesOpen(panel === 'notes' && !notesOpen);
+    setOcrOpen(panel === 'ocr' && !ocrOpen);
+    setVisionOpen(panel === 'vision' && !visionOpen);
+    if (panel === 'vision') setVisualDrawerOpen(false);
   }
 
-  function previous() {
-    if (guidedMode && mode === 'single' && currentGuidedPanels.length > 0 && guidedSelectionIndex > 0) {
-      setGuidedSelectionIndex((value) => Math.max(value - 1, 0));
-      return;
+  useReaderCommands({
+    mode, shortcuts, blocked: inputBlocked, panelOpen: Boolean(panelId), gamepadBlocked: playbackControlsOpen,
+    actions: {
+      'toggle-playback': playback.toggle,
+      'previous-page': goToPreviousPageOrChapter,
+      'next-page': goToNextPageOrChapter,
+      'previous-chapter': openPreviousChapter,
+      'next-chapter': openNextChapter,
+      'scroll-webtoon': ({ direction, amount }) => scrollWebtoonByViewport(direction, amount),
+      'toggle-chrome': toggleUiHidden,
+      'toggle-fullscreen': () => window.mangaAPI.toggleFullScreen(),
+      'zoom-in': increaseZoom,
+      'zoom-out': decreaseZoom,
+      'zoom-reset': resetZoom,
+      'exit-reader': () => {
+        if (visionOpen) setVisionOpen(false);
+        else if (ocrOpen) setOcrOpen(false);
+        else if (notesOpen) setNotesOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else onExit?.();
+      }
     }
-    if (mode === 'double') {
-      const prevSpread = spreads[Math.max(currentSpreadIndex - 1, 0)];
-      if (prevSpread) setCurrentPageIndex(prevSpread.start);
-      return;
-    }
-    if (mode === 'manga-jp') {
-      const prevSpread = mangaJPSpreads[Math.max(currentMangaJPSpreadIndex - 1, 0)];
-      if (prevSpread) setCurrentPageIndex(prevSpread.start);
-      return;
-    }
-    setCurrentPageIndex((value) => Math.max(value - 1, 0));
+  });
+
+  const progress = useMemo(() => {
+    if (!safePages.length || (mode === 'webtoon' && !webtoonPosition)) return null;
+    return buildReadingProgress({ mangaId: manga.id, chapterId: chapter.id, pageIndex: currentPageIndex,
+      furthestPageIndex: furthestPageIndexRef.current, pageCount: safePages.length, mode, fitMode, zoom, viewport: webtoonPosition });
+  }, [manga.id, chapter.id, currentPageIndex, safePages.length, mode, fitMode, zoom, webtoonPosition]);
+  const flushProgress = useReaderProgressReporter(progress, onUpdateProgress, { delay: 180, flushOnExit: true });
+
+  function turnPage(direction) {
+    playback.pause();
+    setCurrentPageIndex(index => layout.step(index, direction).pageIndex);
   }
+  const next = () => turnPage(1);
+  const previous = () => turnPage(-1);
 
   function handleStageToggle(event) {
     if (event.target === event.currentTarget) {
@@ -1129,33 +586,20 @@ function ReaderView({
     return { width: `min(calc(100% - 144px), ${Math.round(960 * zoom)}px)`, maxWidth: 'calc(100% - 144px)', height: 'auto', maxHeight: 'none' };
   }
 
-  const currentSpread = spreads[currentSpreadIndex] || { start: 0, end: 0 };
-  const currentMangaJPSpread = mangaJPSpreads[currentMangaJPSpreadIndex] || { start: 0, end: 0, isRTL: false };
-  const zoomPercent = `${Math.round(zoom * 100)}%`;
-
-  const lastPageIndex = safePages.length - 1;
-  const spreadEnd = mode === 'double' ? currentSpread.end : currentMangaJPSpread.end;
-  const lastPageVisible = mode === 'double' || mode === 'manga-jp'
-    ? spreadEnd === lastPageIndex
-    : currentPageIndex === lastPageIndex;
-  const isAtEndOfChapter = mode === 'webtoon' ? webtoonScrollState.atEnd : lastPageVisible;
-  const verifyEnd = useCallback(() => mode !== 'webtoon' || isWebtoonAtEnd(webtoonContainerRef.current), [mode, webtoonScrollState.top]);
+  const currentSpread = frame;
+  const currentMangaJPSpread = frame;
+  const zoomPercent = Math.round(zoom * 100) + '%';
+  const lastPageIndex = layout.last;
+  const isAtEndOfChapter = mode === 'webtoon' ? webtoonPosition?.atEnd : layout.atEnd(currentPageIndex);
+  const verifyEnd = useCallback(() => mode !== 'webtoon' || isWebtoonAtEnd(webtoonContainerRef.current), [mode, webtoonPosition?.top]);
   const onLastPageReady = useContinuousReading({
     enabled: autoNextChapter,
     nextChapterId: nextChapter?.id,
     lastPage: safePages[lastPageIndex],
-    atEnd: isAtEndOfChapter && !guidedEditMode && (!guidedMode || guidedSelectionIndex >= currentGuidedPanels.length - 1),
+    atEnd: isAtEndOfChapter && !visionOpen,
     verifyEnd,
     onAdvance: (chapterId) => {
-      if (latestProgressRef.current) {
-        onUpdateProgressRef.current?.({
-          ...latestProgressRef.current,
-          pageIndex: lastPageIndex,
-          furthestPageIndex: lastPageIndex,
-          anchorPageIndex: lastPageIndex
-        }, { immediate: true });
-        latestProgressRef.current = null;
-      }
+      flushProgress({ pageIndex: lastPageIndex, furthestPageIndex: lastPageIndex, anchorPageIndex: lastPageIndex });
       onOpenChapter?.(chapterId, 'restart');
     }
   });
@@ -1165,8 +609,9 @@ function ReaderView({
     return (
       <section className="reader-shell">
         <div className="empty-card">
-          <h3>Chargement du chapitre…</h3>
-          <p>Les pages sont chargées à la demande pour garder le lecteur rapide.</p>
+          <h3>{chapter.pageError ? 'Chapitre indisponible' : 'Chargement du chapitre…'}</h3>
+          <p role="status">{chapter.pageError || 'Les pages sont chargées à la demande pour garder le lecteur rapide.'}</p>
+          {chapter.pageError ? <button className="ghost-button" onClick={onExit}>Retour</button> : null}
         </div>
       </section>
     );
@@ -1176,10 +621,12 @@ function ReaderView({
     <section
       ref={shellRef}
       tabIndex={-1}
+      aria-label={`Lecteur · ${manga.displayTitle || manga.name} · ${chapter.name}`}
       className={`reader-shell reader-${visualVariant} reader-mode-${mode} reader-fit-${fitMode} ${uiHidden ? 'reader-shell-ui-hidden' : ''}`}
       data-visual-reader={visualReaderEnabled && activeVisualPrefs.enabled && !comparePreviewActive ? 'active' : 'inactive'}
       onContextMenu={handleShellContextMenu}
     >
+      <ReaderPosition pageIndex={currentPageIndex} pageCount={safePages.length} frame={frame} paged={mode !== 'webtoon'} announce={!playback.playing} />
       {readerNotice ? (
         <div className="reader-entry-notice" role="status" aria-live="polite">
           {readerNotice}
@@ -1222,7 +669,8 @@ function ReaderView({
               max={Math.max(1, safePages.length)}
               value={currentPageIndex + 1}
               onChange={(event) => jumpToPage(Number(event.target.value) - 1)}
-              aria-label={`Aller a une page, page actuelle ${currentPageIndex + 1} sur ${safePages.length}`}
+              aria-label="Aller à une page"
+              aria-valuetext={`Page ${currentPageIndex + 1} sur ${safePages.length}`}
             />
             <small>{safePages.length}</small>
           </label>
@@ -1230,45 +678,51 @@ function ReaderView({
           <nav className="reader-horizon-tool-rail" aria-label="Outils du lecteur">
             <button type="button" data-reader-tool="exit" onClick={onExit} title="Quitter le lecteur"><ChevronLeftIcon size={18} /></button>
             <button type="button" data-reader-tool="bookmark" onClick={handleSaveAnnotation} title="Enregistrer un repere"><PinIcon size={17} /></button>
-            <button type="button" data-reader-tool="notes" className={notesOpen ? 'active' : ''} onClick={() => setNotesOpen((value) => !value)} title="Notes du chapitre">
+            <button type="button" data-reader-tool="notes" className={notesOpen ? 'active' : ''} aria-expanded={notesOpen}
+              onClick={(event) => toggleReaderPanel(event, 'notes')} title="Notes du chapitre">
               <BookIcon size={17} />
               {chapterAnnotations.length > 0 ? <span className="reader-tool-badge">{Math.min(99, chapterAnnotations.length)}</span> : null}
             </button>
-            {guidedViewEnabled ? (
-              <button type="button" data-reader-tool="guided-view" className={guidedMode ? 'active' : ''} onClick={handleToggleGuidedMode} title="Lecture guidee"><LayersIcon size={17} /></button>
-            ) : null}
-            <button type="button" data-reader-tool="settings" className={settingsOpen ? 'active' : ''} onClick={() => setSettingsOpen((value) => !value)} title="Reglages du lecteur"><SettingsIcon size={18} /></button>
+            {visionAllowed && <ReaderVisionButton data-reader-tool="guided-view" open={visionOpen} onClick={(event) => toggleReaderPanel(event, 'vision')} />}
+            <button type="button" data-reader-tool="settings" className={settingsOpen ? 'active' : ''} aria-expanded={settingsOpen}
+              onClick={(event) => toggleReaderPanel(event, 'settings')} title="Reglages du lecteur"><SettingsIcon size={18} /></button>
+            <ReaderPlaybackButton playback={playback} shortcut={shortcuts?.toggleAutoPlayback} />
+            <ReaderOcrButton open={ocrOpen} onClick={(event) => toggleReaderPanel(event, 'ocr')} />
             <button type="button" data-reader-tool="fullscreen" onClick={() => window.mangaAPI.toggleFullScreen()} title="Plein ecran"><FullscreenIcon size={17} /></button>
           </nav>
 
           {settingsOpen ? (
-            <aside className="reader-horizon-settings" aria-label="Reglages du lecteur">
+            <aside id="reader-horizon-settings" className="reader-horizon-settings" aria-label="Réglages du lecteur">
               <header>
                 <div><strong>Reglages</strong><span>{manga.displayTitle}</span></div>
-                <button type="button" className="icon-pill" onClick={() => setSettingsOpen(false)} aria-label="Fermer les reglages">×</button>
+                <button type="button" className="icon-pill" data-reader-panel-start onClick={() => setSettingsOpen(false)} aria-label="Fermer les reglages">×</button>
               </header>
 
               <section>
                 <h3>Lecture</h3>
                 <div className="reader-settings-grid reader-settings-grid-four">
-                  <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}><LayoutGridIcon size={15} /> Simple</button>
-                  <button className={mode === 'double' ? 'active' : ''} onClick={() => setMode('double')}><LayoutGridIcon size={15} /> Double</button>
-                  <button className={mode === 'manga-jp' ? 'active' : ''} onClick={() => setMode('manga-jp')}><LayoutGridIcon size={15} /> Manga JP</button>
-                  <button className={mode === 'webtoon' ? 'active' : ''} onClick={() => setMode('webtoon')}><ScrollIcon size={15} /> Webtoon</button>
+                  <button aria-pressed={mode === 'single'} className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}><LayoutGridIcon size={15} /> Simple</button>
+                  <button aria-pressed={mode === 'double'} className={mode === 'double' ? 'active' : ''} onClick={() => setMode('double')}><LayoutGridIcon size={15} /> Double</button>
+                  <button aria-pressed={mode === 'manga-jp'} className={mode === 'manga-jp' ? 'active' : ''} onClick={() => setMode('manga-jp')}><LayoutGridIcon size={15} /> Manga JP</button>
+                  <button aria-pressed={mode === 'webtoon'} className={mode === 'webtoon' ? 'active' : ''} onClick={() => setMode('webtoon')}><ScrollIcon size={15} /> Webtoon</button>
                 </div>
+                <label className="reader-playback-setting">
+                  Vitesse de lecture automatique
+                  <ReaderPlaybackSpeed playback={playback} />
+                </label>
               </section>
 
               <section>
                 <h3>Ajustement</h3>
                 <div className="reader-settings-grid">
-                  <button className={fitMode === 'fit-width' ? 'active' : ''} onClick={() => setFitMode('fit-width')}>Largeur</button>
-                  <button className={fitMode === 'fit-height' ? 'active' : ''} onClick={() => setFitMode('fit-height')}>Hauteur</button>
-                  <button className={fitMode === 'original' ? 'active' : ''} onClick={() => setFitMode('original')}>Original</button>
+                  <button aria-pressed={fitMode === 'fit-width'} className={fitMode === 'fit-width' ? 'active' : ''} onClick={() => setFitMode('fit-width')}>Largeur</button>
+                  <button aria-pressed={fitMode === 'fit-height'} className={fitMode === 'fit-height' ? 'active' : ''} onClick={() => setFitMode('fit-height')}>Hauteur</button>
+                  <button aria-pressed={fitMode === 'original'} className={fitMode === 'original' ? 'active' : ''} onClick={() => setFitMode('original')}>Original</button>
                 </div>
                 <div className="reader-settings-zoom">
-                  <button type="button" onClick={decreaseZoom} disabled={zoom <= MIN_ZOOM}><ZoomOutIcon size={16} /></button>
-                  <button type="button" onClick={resetZoom}>{zoomPercent}</button>
-                  <button type="button" onClick={increaseZoom} disabled={zoom >= MAX_ZOOM}><ZoomInIcon size={16} /></button>
+                  <button type="button" aria-label="Réduire le zoom" onClick={decreaseZoom} disabled={zoom <= MIN_ZOOM}><ZoomOutIcon size={16} /></button>
+                  <button type="button" aria-label={`Rétablir le zoom à 100 %, zoom actuel ${zoomPercent}`} onClick={resetZoom}>{zoomPercent}</button>
+                  <button type="button" aria-label="Augmenter le zoom" onClick={increaseZoom} disabled={zoom >= MAX_ZOOM}><ZoomInIcon size={16} /></button>
                 </div>
               </section>
 
@@ -1278,17 +732,9 @@ function ReaderView({
                   <button type="button" className={`reader-settings-wide ${visualDrawerOpen ? 'active' : ''}`} onClick={() => { setVisualDrawerOpen(true); setSettingsOpen(false); }}>
                     Profils visuels et comparaison <span>{visualStatusLabel}</span>
                   </button>
-                ) : <p className="reader-settings-muted">Le module visuel experimental est desactive.</p>}
-              </section>
-
-              <section>
-                <h3>Guidage</h3>
-                {guidedViewEnabled ? (
-                  <div className="reader-settings-grid">
-                    <button className={guidedMode ? 'active' : ''} onClick={handleToggleGuidedMode}>Activer</button>
-                    <button className={guidedEditMode ? 'active' : ''} onClick={handleToggleGuidedEditMode}><EditIcon size={14} /> {guidedEditMode ? 'Fin edition' : 'Editer les cases'}</button>
-                  </div>
-                ) : <p className="reader-settings-muted">Le guidage experimental est desactive.</p>}
+                ) : visionAllowed ? <button type="button" className="reader-settings-wide" onClick={(event) => toggleReaderPanel(event, 'vision')}>
+                  Vision · Guidage et restauration
+                </button> : null}
               </section>
 
               <section>
@@ -1345,29 +791,32 @@ function ReaderView({
         </div>
 
         <div className="reader-toolbar-right">
+          <ReaderPlaybackButton className="icon-pill" playback={playback} shortcut={shortcuts?.toggleAutoPlayback} />
+          <ReaderPlaybackSpeed playback={playback} />
+          <ReaderOcrButton className="icon-pill" open={ocrOpen} onClick={(event) => toggleReaderPanel(event, 'ocr')} />
           <div className="reader-mode-switch">
-            <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')} title="1 page">
+            <button aria-pressed={mode === 'single'} className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')} title="1 page">
               <LayoutGridIcon size={16} /> 1 page
             </button>
-            <button className={mode === 'double' ? 'active' : ''} onClick={() => setMode('double')} title="2 pages (gauche → droite)">
+            <button aria-pressed={mode === 'double'} className={mode === 'double' ? 'active' : ''} onClick={() => setMode('double')} title="2 pages (gauche → droite)">
               <LayoutGridIcon size={16} /> 2p LTR
             </button>
-            <button className={mode === 'manga-jp' ? 'active' : ''} onClick={() => setMode('manga-jp')} title="2 pages japonais (droite → gauche)">
+            <button aria-pressed={mode === 'manga-jp'} className={mode === 'manga-jp' ? 'active' : ''} onClick={() => setMode('manga-jp')} title="2 pages japonais (droite → gauche)">
               <LayoutGridIcon size={16} /> 2p JP
             </button>
-            <button className={mode === 'webtoon' ? 'active' : ''} onClick={() => setMode('webtoon')} title="Scroll vertical">
+            <button aria-pressed={mode === 'webtoon'} className={mode === 'webtoon' ? 'active' : ''} onClick={() => setMode('webtoon')} title="Scroll vertical">
               <ScrollIcon size={16} /> Webtoon
             </button>
           </div>
           {mode === 'single' && (
             <div className="reader-fit-switch">
-              <button className={fitMode === 'fit-width' ? 'active' : ''} onClick={() => setFitMode('fit-width')} title="Ajuster à la largeur">
+              <button aria-pressed={fitMode === 'fit-width'} className={fitMode === 'fit-width' ? 'active' : ''} onClick={() => setFitMode('fit-width')} title="Ajuster à la largeur">
                 Largeur
               </button>
-              <button className={fitMode === 'fit-height' ? 'active' : ''} onClick={() => setFitMode('fit-height')} title="Ajuster à la hauteur">
+              <button aria-pressed={fitMode === 'fit-height'} className={fitMode === 'fit-height' ? 'active' : ''} onClick={() => setFitMode('fit-height')} title="Ajuster à la hauteur">
                 Hauteur
               </button>
-              <button className={fitMode === 'original' ? 'active' : ''} onClick={() => setFitMode('original')} title="Taille originale">
+              <button aria-pressed={fitMode === 'original'} className={fitMode === 'original' ? 'active' : ''} onClick={() => setFitMode('original')} title="Taille originale">
                 Original
               </button>
             </div>
@@ -1395,28 +844,12 @@ function ReaderView({
               Visuel
             </button>
           )}
-          {guidedViewEnabled && (
-            <button
-              className={`ghost-button reader-toolbar-note-button ${guidedMode ? 'active' : ''}`}
-              onClick={handleToggleGuidedMode}
-              title="Activer la navigation guidee"
-            >
-              <LayersIcon size={15} /> Guide
-            </button>
-          )}
-          {guidedViewEnabled && (
-            <button
-              className={`ghost-button reader-toolbar-note-button ${guidedEditMode ? 'active' : ''}`}
-              onClick={handleToggleGuidedEditMode}
-              title="Editer les cases de la page actuelle"
-            >
-              <EditIcon size={15} /> {guidedEditMode ? 'Fin edition' : 'Editer'}
-            </button>
-          )}
+          {visionAllowed && <ReaderVisionButton className="icon-pill" open={visionOpen} onClick={(event) => toggleReaderPanel(event, 'vision')} />}
           <button className="ghost-button reader-toolbar-note-button" onClick={handleSaveAnnotation} title="Enregistrer un repere a la page actuelle">
             Repere
           </button>
-          <button className={`ghost-button reader-toolbar-note-button ${notesOpen ? 'active' : ''}`} onClick={() => setNotesOpen((value) => !value)} title="Ouvrir les notes du chapitre">
+          <button className={`ghost-button reader-toolbar-note-button ${notesOpen ? 'active' : ''}`} aria-expanded={notesOpen}
+            onClick={(event) => toggleReaderPanel(event, 'notes')} title="Ouvrir les notes du chapitre">
             {chapterAnnotations.length > 0 ? `Notes (${chapterAnnotations.length})` : 'Notes'}
           </button>
         </div>
@@ -1562,75 +995,10 @@ function ReaderView({
         </section>
       )}
 
-      {guidedViewEnabled && (guidedMode || guidedEditMode) && (
-        <section className="reader-guided-bar">
-          <div className="reader-guided-copy">
-            <strong>Guide manuel</strong>
-            <span>
-              {currentGuidedPanels.length > 0
-                ? `${guidedStatusLabel} sur cette page`
-                : 'Aucune case pour cette page'}
-            </span>
-          </div>
-
-          <div className="reader-guided-actions">
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={() => setGuidedSelectionIndex((value) => Math.max(value - 1, 0))}
-              disabled={currentGuidedPanels.length === 0 || guidedSelectionIndex <= 0}
-            >
-              Case precedente
-            </button>
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={() => setGuidedSelectionIndex((value) => Math.min(value + 1, currentGuidedPanels.length - 1))}
-              disabled={currentGuidedPanels.length === 0 || guidedSelectionIndex >= currentGuidedPanels.length - 1}
-            >
-              Case suivante
-            </button>
-            <button type="button" className="ghost-button" onClick={handleToggleGuidedEditMode}>
-              {guidedEditMode ? 'Terminer' : 'Editer la page'}
-            </button>
-            <button
-              type="button"
-              className="ghost-button danger"
-              onClick={handleDeleteSelectedGuidedPanel}
-              disabled={!currentGuidedPanel}
-            >
-              Supprimer la case
-            </button>
-            <button
-              type="button"
-              className="ghost-button danger"
-              onClick={handleClearGuidedPage}
-              disabled={currentGuidedPanels.length === 0}
-            >
-              Vider la page
-            </button>
-          </div>
-
-          <span className={`reader-guided-save reader-guided-save-${guidedSaveState}`}>
-            {guidedSaveState === 'saving'
-              ? 'Sauvegarde...'
-              : guidedSaveState === 'saved'
-                ? 'Sauvegarde ok'
-                : guidedSaveState === 'error'
-                  ? 'Erreur de sauvegarde'
-                  : 'Pret'}
-          </span>
-        </section>
-      )}
-
       {mode === 'single' && (
         <div className="reader-stage" onClick={handleStageToggle}>
           {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-left" onClick={(event) => { event.stopPropagation(); previous(); }} disabled={!canGoPreviousSingle}><ChevronLeftIcon size={20} /></button> : null}
-          <div className="reader-page-wrap" tabIndex={0} onClick={handleStageToggle}>
-            <div
-              ref={guidedSurfaceRef}
-              className={`reader-guided-surface ${guidedMode ? 'reader-guided-surface-active' : ''} ${guidedEditMode ? 'reader-guided-surface-editing' : ''}`}
-            >
+          <div className="reader-page-wrap" role="region" aria-label="Page de lecture" tabIndex={0} onClick={handleStageToggle}>
               <MediaAsset
                 key={`single-${chapter.id}-${safePages[currentPageIndex]?.id || currentPageIndex}-${mode}-${fitMode}`}
                 className="reader-page thumb-media"
@@ -1646,54 +1014,6 @@ function ReaderView({
                 lazy={false}
               />
 
-              {guidedModeAvailable && (guidedMode || guidedEditMode || guidedDraftPanel) && (
-                <div
-                  className={`reader-guided-overlay ${guidedEditMode ? 'reader-guided-overlay-editing' : ''}`}
-                  onPointerDown={handleGuidedOverlayPointerDown}
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  {guidedMode && currentGuidedPanels.map((panel, index) => (
-                    <button
-                      key={panel.id}
-                      type="button"
-                      className={`reader-guided-panel ${guidedSelectionIndex === index ? 'active' : ''}`}
-                      style={{
-                        left: `${panel.x}%`,
-                        top: `${panel.y}%`,
-                        width: `${panel.width}%`,
-                        height: `${panel.height}%`
-                      }}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleSelectGuidedPanel(panel.id);
-                      }}
-                      title={panel.label || `Case ${index + 1}`}
-                    >
-                      <span>{index + 1}</span>
-                    </button>
-                  ))}
-
-                  {guidedDraftPanel && (
-                    <div
-                      className="reader-guided-panel draft"
-                      style={{
-                        left: `${guidedDraftPanel.x}%`,
-                        top: `${guidedDraftPanel.y}%`,
-                        width: `${guidedDraftPanel.width}%`,
-                        height: `${guidedDraftPanel.height}%`
-                      }}
-                    />
-                  )}
-
-                  {guidedMode && currentGuidedPanels.length === 0 && !guidedEditMode && (
-                    <div className="reader-guided-empty">
-                      <strong>Aucune case</strong>
-                      <span>Passe en edition puis trace des zones sur la page.</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
           {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-right" onClick={(event) => { event.stopPropagation(); next(); }} disabled={!canGoNextSingle}><ChevronRightIcon size={20} /></button> : null}
         </div>
@@ -1701,8 +1021,8 @@ function ReaderView({
 
       {mode === 'double' && (
         <div className="reader-stage reader-stage-double" onClick={handleStageToggle}>
-          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-left" onClick={(event) => { event.stopPropagation(); previous(); }} disabled={currentSpreadIndex <= 0}><ChevronLeftIcon size={20} /></button> : null}
-          <div className="reader-double-wrap" tabIndex={0} onClick={handleStageToggle}>
+          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-left" onClick={(event) => { event.stopPropagation(); previous(); }} disabled={frame.start === 0}><ChevronLeftIcon size={20} /></button> : null}
+          <div className="reader-double-wrap" role="region" aria-label="Pages de lecture" tabIndex={0} onClick={handleStageToggle}>
             <MediaAsset
               key={`double-left-${chapter.id}-${currentSpread.start}-${mode}`}
               className="reader-page reader-page-double thumb-media"
@@ -1734,14 +1054,14 @@ function ReaderView({
               />
             )}
           </div>
-          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-right" onClick={(event) => { event.stopPropagation(); next(); }} disabled={currentSpreadIndex >= spreads.length - 1}><ChevronRightIcon size={20} /></button> : null}
+          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-right" onClick={(event) => { event.stopPropagation(); next(); }} disabled={frame.end >= lastPageIndex}><ChevronRightIcon size={20} /></button> : null}
         </div>
       )}
 
       {mode === 'manga-jp' && (
         <div className="reader-stage reader-stage-double reader-stage-manga-jp" onClick={handleStageToggle}>
-          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-left" onClick={(event) => { event.stopPropagation(); next(); }} disabled={currentMangaJPSpreadIndex >= mangaJPSpreads.length - 1}><ChevronLeftIcon size={20} /></button> : null}
-          <div className="reader-double-wrap reader-double-wrap-rtl" tabIndex={0} onClick={handleStageToggle}>
+          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-left" onClick={(event) => { event.stopPropagation(); next(); }} disabled={frame.end >= lastPageIndex}><ChevronLeftIcon size={20} /></button> : null}
+          <div className="reader-double-wrap reader-double-wrap-rtl" role="region" aria-label="Pages de lecture de droite à gauche" tabIndex={0} onClick={handleStageToggle}>
             {currentMangaJPSpread.isRTL && currentMangaJPSpread.end !== currentMangaJPSpread.start ? (
               <>
                 <MediaAsset
@@ -1790,12 +1110,12 @@ function ReaderView({
               />
             )}
           </div>
-          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-right" onClick={(event) => { event.stopPropagation(); previous(); }} disabled={currentMangaJPSpreadIndex <= 0}><ChevronRightIcon size={20} /></button> : null}
+          {visualVariant !== 'horizon' ? <button className="reader-nav reader-nav-right" onClick={(event) => { event.stopPropagation(); previous(); }} disabled={frame.start === 0}><ChevronRightIcon size={20} /></button> : null}
         </div>
       )}
 
       {mode === 'webtoon' && (
-        <div className="webtoon-stage" ref={webtoonContainerRef} tabIndex={0} onClick={handleStageToggle}>
+        <div className="webtoon-stage" ref={webtoonContainerRef} role="region" aria-label="Pages Webtoon" tabIndex={0} onClick={handleStageToggle}>
           {safePages.map((page) => (
             <MediaAsset
               key={page.id}
@@ -1828,8 +1148,8 @@ function ReaderView({
             disabled={mode === 'single'
               ? !canGoPreviousSingle
               : mode === 'double'
-                ? currentSpreadIndex <= 0
-                : currentMangaJPSpreadIndex >= mangaJPSpreads.length - 1}
+                ? frame.start === 0
+                : frame.end >= lastPageIndex}
           >
             <ChevronLeftIcon size={20} />
           </button>
@@ -1842,8 +1162,8 @@ function ReaderView({
             disabled={mode === 'single'
               ? !canGoNextSingle
               : mode === 'double'
-                ? currentSpreadIndex >= spreads.length - 1
-                : currentMangaJPSpreadIndex <= 0}
+                ? frame.end >= lastPageIndex
+                : frame.start === 0}
           >
             <ChevronRightIcon size={20} />
           </button>
@@ -1865,14 +1185,18 @@ function ReaderView({
         </div>
       )}
 
+      {ocrOpen && <ReaderOcrPanel key={`${chapter.id}:${currentPageIndex}`} chapterId={chapter.id} pageIndex={currentPageIndex} onClose={() => setOcrOpen(false)} />}
+      {visionOpen && visionAllowed && <ReaderVisionPanel chapterId={chapter.id} pages={originalPages} pageIndex={currentPageIndex}
+        onGoToPage={jumpToPage} onApply={vision.apply} applied={vision.variants.has(currentPageIndex)}
+        defaultDirection={mode === 'manga-jp' ? 'rtl' : 'ltr'} onClose={() => setVisionOpen(false)} />}
       {notesOpen && (
-        <aside className="reader-notes-panel">
+        <aside id="reader-notes-panel" className="reader-notes-panel" aria-label="Repères et notes">
           <div className="reader-notes-head">
             <div>
               <strong>Repere et notes</strong>
               <span>Page actuelle: {currentPageIndex + 1}</span>
             </div>
-            <button type="button" className="ghost-button" onClick={() => setNotesOpen(false)}>Fermer</button>
+            <button type="button" className="ghost-button" data-reader-panel-start onClick={() => setNotesOpen(false)}>Fermer les notes</button>
           </div>
 
           <label className="reader-notes-editor">

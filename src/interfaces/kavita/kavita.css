@@ -835,6 +835,22 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
 }
 
+.kv-chapter-open {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+
+.kv-chapter-open:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
 .kv-chapter-thumb {
   position: relative;
   height: 168px;
@@ -984,8 +1000,13 @@
 .kv-tool-view > .kv-flat-list,
 .kv-tool-view > .kv-action-table,
 .kv-tool-view > .kv-vault-panel,
+.kv-tool-view > .kv-recommendations,
 .kv-tool-view > .kv-section-heading {
   margin-inline: 20px;
+}
+
+.kv-recommendations .recommendation-reasons {
+  margin-top: 4px;
 }
 
 .kv-metric-strip {
@@ -2257,6 +2278,23 @@
 
 .kv-collection-showcase .collection-cover-preview {
   height: 132px;
+}
+
+.kv-collection-open {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kv-collection-open:hover strong {
+  text-decoration: underline;
 }
 
 .kv-editor-actions {

@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeftIcon, EditIcon, HeartIcon, LayersIcon, PlayIcon, PlusIcon, ScrollIcon, SearchIcon, SparklesIcon, TagIcon, BookIcon, ClockIcon, ZapIcon } from './Icons.jsx';
 import MediaAsset from './MediaAsset.jsx';
 import MetadataCandidateCover from './MetadataCandidateCover.jsx';
 import PreviewDisplayControls from './PreviewDisplayControls.jsx';
+import { ChapterCompleteness, ChapterNumberingNotice, ChapterVolumeHeading } from './ChapterNumbering.jsx';
 import { getProgressPercent } from '../utils/reader.js';
 import { paginateItems } from '../utils/paginateItems.js';
 import { normalizePreviewSize, resolvePreviewSize } from '../utils/previewQuality.js';
@@ -222,6 +223,7 @@ function MangaDetailView({
   onOpenChapterInBackgroundTab,
   onResumeReading,
   onOpenSourceSeries,
+  editionCatalogAllowed,
   onToggleFavorite,
   onPickCover,
   onOpenMetadataEditor,
@@ -279,6 +281,7 @@ function MangaDetailView({
     [chapterPage, sortedChapters]
   );
   const displayedChapters = chapterPagination.items;
+  const hasVolumes = sortedChapters.some((chapter) => chapter.numbering?.volume != null);
   const normalizedChapterCardSize = normalizePreviewSize(chapterCardSize);
   const chapterPreviewDimensions = resolvePreviewSize('chapter', normalizedChapterCardSize);
 
@@ -614,6 +617,7 @@ function MangaDetailView({
           </div>
         </div>
 
+        <ChapterCompleteness key={manga.id} manga={manga} allowCatalog={editionCatalogAllowed} onOpenSourceSeries={onOpenSourceSeries} />
         <div className="preview-controls-row">
           <PreviewDisplayControls
             compact
@@ -629,41 +633,46 @@ function MangaDetailView({
           {displayedChapters.map((chapter, index) => {
             const absoluteIndex = chapterPagination.start + index;
             const realIndex = chapterSort === 'desc' ? totalChapters - 1 - absoluteIndex : absoluteIndex;
+            const volume = chapter.numbering?.volume;
             return (
-              <button
-                key={chapter.id}
-                className={`chapter-card ${chapter.isRead ? 'chapter-card-read' : ''}`}
-                onClick={() => onOpenChapter(chapter.id)}
-                onMouseDown={middleMouseDown}
-                onAuxClick={(event) => middleAuxClick(event, () => onOpenChapterInBackgroundTab(chapter.id))}
-                onContextMenu={(event) => onContextMenu(event, { type: 'chapter', manga, chapter })}
-              >
-                <div className="chapter-cover-wrap">
-                  {(chapter.previewSrc || chapter.previewMediaType === 'pdf')
-                    ? (
-                      <MediaAsset
-                        src={chapter.previewSrc}
-                        alt={chapter.name}
-                        className="chapter-cover thumb-smooth thumb-media"
-                        loading="lazy"
-                        mediaType={chapter.previewMediaType || chapter.sourceType || 'image'}
-                        filePath={chapter.previewFilePath || chapter.path}
-                        pageNumber={chapter.previewPageNumber || 1}
-                        maxWidth={chapterPreviewDimensions.width}
-                        maxHeight={chapterPreviewDimensions.height}
-                        thumbnail
-                        previewQuality={previewQuality}
-                      />
-                    )
-                    : <div className="cover-fallback">{realIndex + 1}</div>
-                  }
-                  <span className={getChapterDotClass(chapter)} />
-                </div>
-                <div className="chapter-card-body">
-                  <strong>{chapter.name}</strong>
-                  <span>{chapter.pageCount} p. · {chapter.isRead ? 'Lu' : `${getProgressPercent(chapter.progress)}%`}</span>
-                </div>
-              </button>
+              <Fragment key={chapter.id}>
+                {hasVolumes && (index === 0 || volume !== displayedChapters[index - 1].numbering?.volume)
+                  ? <ChapterVolumeHeading volume={volume} /> : null}
+                <button
+                  className={`chapter-card ${chapter.isRead ? 'chapter-card-read' : ''}`}
+                  onClick={() => onOpenChapter(chapter.id)}
+                  onMouseDown={middleMouseDown}
+                  onAuxClick={(event) => middleAuxClick(event, () => onOpenChapterInBackgroundTab(chapter.id))}
+                  onContextMenu={(event) => onContextMenu(event, { type: 'chapter', manga, chapter })}
+                >
+                  <div className="chapter-cover-wrap">
+                    {(chapter.previewSrc || chapter.previewMediaType === 'pdf')
+                      ? (
+                        <MediaAsset
+                          src={chapter.previewSrc}
+                          alt={chapter.name}
+                          className="chapter-cover thumb-smooth thumb-media"
+                          loading="lazy"
+                          mediaType={chapter.previewMediaType || chapter.sourceType || 'image'}
+                          filePath={chapter.previewFilePath || chapter.path}
+                          pageNumber={chapter.previewPageNumber || 1}
+                          maxWidth={chapterPreviewDimensions.width}
+                          maxHeight={chapterPreviewDimensions.height}
+                          thumbnail
+                          previewQuality={previewQuality}
+                        />
+                      )
+                      : <div className="cover-fallback">{realIndex + 1}</div>
+                    }
+                    <span className={getChapterDotClass(chapter)} />
+                  </div>
+                  <div className="chapter-card-body">
+                    <strong>{chapter.name}</strong>
+                    <span>{chapter.pageCount} p. · {chapter.isRead ? 'Lu' : `${getProgressPercent(chapter.progress)}%`}</span>
+                    <ChapterNumberingNotice numbering={chapter.numbering} />
+                  </div>
+                </button>
+              </Fragment>
             );
           })}
         </div>

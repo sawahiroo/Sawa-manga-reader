@@ -23,12 +23,19 @@ describe('installer NSIS backend script', () => {
       '/SC_STARTMENU=',
       '/SC_AUTOSTART=',
       '/STARTMENU=',
-      '/COMP_ASSOC=',
-      '/COMP_CTX=',
       '/NOSHORTCUTS='
     ]) {
       expect(script).toContain(flag);
     }
+  });
+
+  it('only removes extension defaults that point to its historical ProgID', () => {
+    const script = fs.readFileSync(scriptPath, 'utf8');
+
+    expect(script).not.toMatch(/WriteRegStr SHELL_CONTEXT "Software\\Classes\\/);
+    expect(script).toContain('${If} $R0 == "SawaMangaArchive"');
+    expect(script).toContain('DeleteRegValue SHELL_CONTEXT "Software\\Classes\\.${_ext}" ""');
+    expect(script).not.toMatch(/DeleteRegKey SHELL_CONTEXT "Software\\Classes\\\./);
   });
 
   it('copies the custom UI bundle into the uninstall directory', () => {

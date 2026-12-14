@@ -178,6 +178,7 @@ test('les suggestions et l entree en selection restent sous 100 ms au p95', asyn
       selectionSamples: result.selectionDurations.length,
       unresponsive: unresponsive.length,
       longTasks: longTasks.length,
+      longTaskDurationsMs: longTasks.map(({ durationMs }) => durationMs),
       searchMs: result.searchDurations.map(Math.round),
       selectionMs: result.selectionDurations.map(Math.round)
     })}`);

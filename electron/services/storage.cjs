@@ -82,6 +82,13 @@ const USER_DATA_KEY_GROUPS = {
   reader: ['readingStates', 'chapterStates', 'readStatus', 'chapterReadStatus', 'progress', 'recents', 'readerPrefs'],
   identity: ['knownChapterCounts', 'identityAliases', 'identityRecords', 'identitySuggestions', 'identityMediaIssues', 'workGroups', 'deletionTombstones', 'relocationJournal']
 };
+const JSON_BOOTSTRAP_KEYS = ROOT_STATE_KEYS.filter((key) =>
+  ['version', 'stateVersion', 'scanIndexVersion', 'queueVersion', 'metadataVersion',
+    'splitStorageVersion', 'scanIndex', 'pdfMeta'].includes(key));
+const SQLITE_PROFILE_STATE_KEYS = [
+  ...ROOT_STATE_KEYS.filter((key) => !JSON_BOOTSTRAP_KEYS.includes(key)),
+  ...Object.values(USER_DATA_KEY_GROUPS).flat().filter((key) => key !== 'progress')
+];
 
 const DEFAULT_SIDEBAR_SECTIONS = [
   'dashboard',
@@ -102,6 +109,7 @@ const DEFAULT_KEYBOARD_SHORTCUTS = {
   prevChapter: 'Ctrl+ArrowLeft',
   toggleFullscreen: 'F',
   toggleUI: 'H',
+  toggleAutoPlayback: 'P',
   zoomIn: '+',
   zoomOut: '-',
   zoomReset: '0',
@@ -158,6 +166,8 @@ const DEFAULT_STATE = {
     adaptiveVisualEffects: true,
     readerFocusMode: 'auto',
     readerControlsHideMs: 3000,
+    readerAutoTurnSeconds: 5,
+    readerAutoScrollSpeed: 120,
     accent: '#8b5cf6',
     accentAlt: '#38bdf8',
     showPagePreviewBeforeReading: true,
@@ -225,7 +235,13 @@ const DEFAULT_STATE = {
   mangaTagMeta: {},
   collections: {},
   smartCollections: {
-    'smart-continue': { id: 'smart-continue', name: 'Continuer', icon: 'play', rules: { type: 'in-progress' } },
+    'smart-continue': { id: 'smart-continue', name: 'Continuer', description: 'Lectures en cours ou marquées à reprendre, par lecture récente.', icon: 'play', rules: { type: 'in-progress' } },
+    'smart-nearly-finished': { id: 'smart-nearly-finished', name: 'Presque terminées', icon: 'book',
+      description: 'Au moins 80 % de la lecture locale, avec des chapitres à lire.', rules: { type: 'nearly-finished' } },
+    'smart-to-complete': { id: 'smart-to-complete', name: 'À compléter', icon: 'layers',
+      description: 'Ruptures estimées dans la numérotation locale, par tome et langue.', rules: { type: 'to-complete' } },
+    'smart-inactive': { id: 'smart-inactive', name: 'Séries délaissées', icon: 'clock',
+      description: 'Lectures inachevées sans activité connue depuis au moins 60 jours.', rules: { type: 'inactive' } },
     'smart-unread': { id: 'smart-unread', name: 'Non lus', icon: 'book', rules: { type: 'unread' } },
     'smart-in-progress': { id: 'smart-in-progress', name: 'En cours', icon: 'clock', rules: { type: 'started' } },
     'smart-completed': { id: 'smart-completed', name: 'Termines', icon: 'check', rules: { type: 'completed' } },
@@ -282,9 +298,31 @@ function ensureDir(dirPath) {
 
 let cachedState = null;
 let runtimeStateReadOnly = false;
+let runtimeProfileDirectory = null;
+let readingProgressRepository = null;
+let profileStateRepository = null;
 let backupImportTail = Promise.resolve();
 
+function setRuntimeProfileDirectory(directory) {
+  runtimeProfileDirectory = directory;
+}
+
+function useReadingProgressRepository(repository) {
+  readingProgressRepository = repository;
+  if (cachedState) cachedState = { ...cachedState, progress: repository.read() };
+}
+
+function useProfileStateRepository(repository) {
+  profileStateRepository = repository;
+  if (cachedState) cachedState = normalizeState({ ...cachedState, ...repository.read() });
+}
+
+function isReadingProgressInSqlite() {
+  return readingProgressRepository !== null;
+}
+
 function getUserDataPath() {
+  if (runtimeProfileDirectory) return runtimeProfileDirectory;
   const overridePath = String(process.env.SAWA_USER_DATA_PATH || '').trim();
   if (overridePath) {
     ensureDir(overridePath);
@@ -739,6 +777,7 @@ function normalizeScanIndex(scanIndex) {
       pageCount: nullableNumber(value.pageCount),
       chapterCount: type === 'chapter' ? null : nullableNumber(value.chapterCount),
       signature: String(value.signature || '').trim() || null,
+      chapterNumberingKey: String(value.chapterNumberingKey || '').trim() || null,
       categoryId: value.categoryId ? String(value.categoryId) : null,
       mangaContentId: value.mangaContentId ? String(value.mangaContentId) : null,
       lastError: value.lastError ? String(value.lastError) : null,
@@ -756,6 +795,25 @@ function getImportedNsfwGenreSet(state, mangaId) {
   const isNhentaiImport = metadata.onlineSource === 'nhentai' || Boolean(metadata.nhentaiId);
   if (!isNhentaiImport) return new Set();
   return new Set(uniqueStrings(metadata.onlineGenres).map((value) => value.toLowerCase()));
+}
+
+function normalizeReadingProgress(progress) {
+  if (!progress || typeof progress !== 'object' || Array.isArray(progress)) return {};
+  return Object.fromEntries(Object.entries(progress).map(([chapterId, entry]) => {
+    const source = entry && typeof entry === 'object' ? entry : {};
+    const pageIndex = Math.max(0, Math.floor(Number(source.pageIndex) || 0));
+    return [chapterId, {
+      ...source,
+      pageIndex,
+      furthestPageIndex: Math.max(pageIndex, Math.floor(Number(source.furthestPageIndex) || 0)),
+      anchorPageIndex: Number.isFinite(Number(source.anchorPageIndex))
+        ? Math.max(0, Math.floor(Number(source.anchorPageIndex)))
+        : pageIndex,
+      intraPageOffset: Number.isFinite(Number(source.intraPageOffset))
+        ? Math.max(0, Number(source.intraPageOffset))
+        : 0
+    }];
+  }));
 }
 
 function normalizeState(state) {
@@ -882,6 +940,10 @@ function normalizeState(state) {
     : Boolean(normalized.ui.adaptiveVisualEffects);
   normalized.ui.readerFocusMode = normalized.ui.readerFocusMode === 'off' ? 'off' : 'auto';
   normalized.ui.readerControlsHideMs = Math.min(10000, Math.max(1000, Number(normalized.ui.readerControlsHideMs ?? DEFAULT_STATE.ui.readerControlsHideMs) || 3000));
+  normalized.ui.readerAutoTurnSeconds = Math.min(60, Math.max(1,
+    Math.round(Number(normalized.ui.readerAutoTurnSeconds) || DEFAULT_STATE.ui.readerAutoTurnSeconds)));
+  normalized.ui.readerAutoScrollSpeed = Math.min(900, Math.max(30,
+    Math.round(Number(normalized.ui.readerAutoScrollSpeed) || DEFAULT_STATE.ui.readerAutoScrollSpeed)));
   const providerInput = normalized.ui.metadataProviders && typeof normalized.ui.metadataProviders === 'object'
     ? normalized.ui.metadataProviders
     : {};
@@ -1046,23 +1108,7 @@ function normalizeState(state) {
     }))
     .filter((entry) => Date.now() - Date.parse(entry.appliedAt) <= 30 * 24 * 60 * 60 * 1000)
     .slice(-50);
-  normalized.progress = normalized.progress && typeof normalized.progress === 'object' && !Array.isArray(normalized.progress)
-    ? Object.fromEntries(Object.entries(normalized.progress).map(([chapterId, progress]) => {
-        const source = progress && typeof progress === 'object' ? progress : {};
-        const pageIndex = Math.max(0, Math.floor(Number(source.pageIndex) || 0));
-        return [chapterId, {
-          ...source,
-          pageIndex,
-          furthestPageIndex: Math.max(pageIndex, Math.floor(Number(source.furthestPageIndex) || 0)),
-          anchorPageIndex: Number.isFinite(Number(source.anchorPageIndex))
-            ? Math.max(0, Math.floor(Number(source.anchorPageIndex)))
-            : pageIndex,
-          intraPageOffset: Number.isFinite(Number(source.intraPageOffset))
-            ? Math.max(0, Number(source.intraPageOffset))
-            : 0
-        }];
-      }))
-    : {};
+  normalized.progress = normalizeReadingProgress(normalized.progress);
   const identityNow = new Date().toISOString();
   normalized.identitySuggestions = (Array.isArray(normalized.identitySuggestions) ? normalized.identitySuggestions : [])
     .map((suggestion) => {
@@ -1163,7 +1209,7 @@ function normalizeState(state) {
           collectionId,
           {
             id: collectionId,
-            builtIn: Boolean(DEFAULT_STATE.smartCollections[collectionId]?.builtIn || collection.builtIn || collectionId.startsWith('smart-')),
+            builtIn: Object.hasOwn(DEFAULT_STATE.smartCollections, collectionId),
             name: String(collection.name || DEFAULT_STATE.smartCollections[collectionId]?.name || collectionId).trim(),
             icon: String(collection.icon || DEFAULT_STATE.smartCollections[collectionId]?.icon || 'layers').trim(),
             color: String(collection.color || DEFAULT_STATE.smartCollections[collectionId]?.color || '#64748b').trim(),
@@ -1264,11 +1310,23 @@ function pickStateKeys(source, keys = []) {
   );
 }
 
+function pickSegment(state, group) {
+  if (profileStateRepository) return {};
+  const keys = USER_DATA_KEY_GROUPS[group] || [];
+  return pickStateKeys(state, group === 'reader' && readingProgressRepository
+    ? keys.filter((key) => key !== 'progress')
+    : keys);
+}
+
+function pickRootState(state) {
+  return pickStateKeys(state, profileStateRepository ? JSON_BOOTSTRAP_KEYS : ROOT_STATE_KEYS);
+}
+
 function splitStateForStorage(state) {
   const normalized = normalizeState(state);
-  const rootState = pickStateKeys(normalized, ROOT_STATE_KEYS);
+  const rootState = pickRootState(normalized);
   const userData = Object.fromEntries(
-    Object.entries(USER_DATA_KEY_GROUPS).map(([group, keys]) => [group, pickStateKeys(normalized, keys)])
+    Object.keys(USER_DATA_KEY_GROUPS).map((group) => [group, pickSegment(normalized, group)])
   );
   return { rootState, userData, normalized };
 }
@@ -1292,11 +1350,11 @@ function writeStateBundleToDisk(normalized, segments = null) {
   const storePaths = getUserDataStorePaths();
   const entries = [];
   if (selected.has('root')) {
-    entries.push([statePath, JSON.stringify(pickStateKeys(normalized, ROOT_STATE_KEYS), null, 2)]);
+    entries.push([statePath, JSON.stringify(pickRootState(normalized), null, 2)]);
   }
   Object.entries(storePaths).forEach(([group, filePath]) => {
-    if (!selected.has(group)) return;
-    entries.push([filePath, JSON.stringify(pickStateKeys(normalized, USER_DATA_KEY_GROUPS[group] || []), null, 2)]);
+    if (profileStateRepository || !selected.has(group)) return;
+    entries.push([filePath, JSON.stringify(pickSegment(normalized, group), null, 2)]);
   });
   let changedCount = 0;
   entries.forEach(([filePath, serialized]) => {
@@ -1321,7 +1379,8 @@ function writeStateBundleImmediately(nextState) {
   const { normalized, rootState, userData } = splitStateForStorage(nextState);
   const entries = [
     [getStatePath(), rootState],
-    ...Object.entries(getUserDataStorePaths()).map(([group, filePath]) => [filePath, userData[group] || {}])
+    ...(profileStateRepository ? [] : Object.entries(getUserDataStorePaths())
+      .map(([group, filePath]) => [filePath, userData[group] || {}]))
   ];
   entries.forEach(([filePath, value]) => {
     const serialized = JSON.stringify(value, null, 2);
@@ -1332,6 +1391,11 @@ function writeStateBundleImmediately(nextState) {
     queuedSegmentJson.delete(filePath);
     scheduledSegmentJson.set(filePath, serialized);
   });
+  if (profileStateRepository) {
+    profileStateRepository.write({ ...profileStateRepository.read(), progress: readingProgressRepository.read() }, normalized);
+  } else if (readingProgressRepository) {
+    readingProgressRepository.write(readingProgressRepository.read(), normalized.progress);
+  }
   cachedState = normalized;
   return normalized;
 }
@@ -1407,6 +1471,11 @@ function scheduleStateWrite(normalized, segments = null) {
 
 function writeSplitStateFiles(nextState) {
   const { normalized } = splitStateForStorage(nextState);
+  if (profileStateRepository) {
+    profileStateRepository.write(cachedState || loadState(), normalized);
+  } else if (readingProgressRepository) {
+    readingProgressRepository.write(cachedState?.progress ?? readingProgressRepository.read(), normalized.progress);
+  }
   cachedState = normalized;
   scheduleStateWrite(normalized);
   return normalized;
@@ -1436,6 +1505,64 @@ function loadSplitState() {
   return merged;
 }
 
+function readLegacyStateBundle(directory) {
+  const rootPath = path.join(directory, ROOT_STATE_FILE);
+  const segmentDir = path.join(directory, USER_DATA_DIRNAME);
+  const read = (filePath) => {
+    let value;
+    try {
+      value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw new Error(`État JSON illisible (${path.basename(filePath)}).`);
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error(`État JSON invalide (${path.basename(filePath)}).`);
+    }
+    return value;
+  };
+  const root = read(rootPath);
+  const hasSplitState = root || Object.values(USER_DATA_FILES).some((file) => fs.existsSync(path.join(segmentDir, file)));
+  const v2 = hasSplitState ? null : read(path.join(directory, LEGACY_V2_STATE_FILE));
+  const v1 = hasSplitState || v2 ? null : read(path.join(directory, LEGACY_V1_STATE_FILE));
+  const state = root || v2 || v1;
+  const version = Number(state?.stateVersion ?? state?.version ?? (v2 ? 2 : 1));
+  if (!Number.isInteger(version) || version < 1 || version > STATE_VERSION) {
+    throw new Error('Version de l’état JSON incompatible.');
+  }
+  const merged = { ...state };
+  if (hasSplitState) {
+    for (const [group, file] of Object.entries(USER_DATA_FILES)) {
+      Object.assign(merged, pickStateKeys(read(path.join(segmentDir, file)), USER_DATA_KEY_GROUPS[group]));
+    }
+  }
+  return {
+    format: hasSplitState ? `split-v${version}` : v2 ? 'v2' : v1 ? 'v1' : 'empty',
+    state: merged,
+    sources: read(path.join(segmentDir, 'sources.json'))
+  };
+}
+
+function readLegacyProgress(directory) {
+  const { format, state } = readLegacyStateBundle(directory);
+  const rawProgress = state.progress ?? {};
+  if (!rawProgress || typeof rawProgress !== 'object' || Array.isArray(rawProgress)) {
+    throw new Error('Progression JSON invalide.');
+  }
+  return {
+    format,
+    rawProgress,
+    progress: normalizeReadingProgress(rawProgress)
+  };
+}
+
+function readLegacyProfileState(directory) {
+  const { format, state, sources } = readLegacyStateBundle(directory);
+  const personal = pickStateKeys(state, SQLITE_PROFILE_STATE_KEYS);
+  if (sources) personal.sources = sources;
+  return { format, state: personal };
+}
+
 function migrateLegacyState(rawState, sourceLabel = 'legacy') {
   const migrated = normalizeState(rawState || {});
   migrated.migrationLog = Array.isArray(migrated.migrationLog) ? migrated.migrationLog : [];
@@ -1457,19 +1584,32 @@ function loadState() {
   try {
     recoverIncompleteBackupImport();
   } catch (error) {
+    if (readingProgressRepository) throw error;
     console.error('[storage] backup import recovery failed:', error?.message || error);
+  }
+  const progress = readingProgressRepository?.read();
+  function cacheLoadedState(state, persist = false) {
+    if (progress) state.progress = progress;
+    cachedState = state;
+    if (persist) scheduleStateWrite(state);
+    return state;
+  }
+
+  if (profileStateRepository) {
+    return cacheLoadedState(normalizeState({
+      ...pickStateKeys(readJsonFile(getStatePath()), JSON_BOOTSTRAP_KEYS),
+      ...profileStateRepository.read()
+    }));
   }
   const splitState = loadSplitState();
   if (splitState) {
     try {
       const parsed = splitState;
       if (parsed?.stateVersion === STATE_VERSION) {
-        cachedState = normalizeState(parsed);
-        return cachedState;
+        return cacheLoadedState(normalizeState(parsed));
       }
       const migrated = migrateLegacyState(parsed, 'split-state');
-      saveState(migrated);
-      return migrated;
+      return cacheLoadedState(migrated, true);
     } catch (_error) {
       // continue to legacy fallback below
     }
@@ -1483,8 +1623,7 @@ function loadState() {
       const backupPath = path.join(getBackupDir(), `v2-auto-backup-${Date.now()}.json`);
       fs.writeFileSync(backupPath, raw, 'utf-8');
       const migrated = migrateLegacyState(parsed, 'legacy-v2-path');
-      saveState(migrated);
-      return migrated;
+      return cacheLoadedState(migrated, true);
     } catch (_error) {
       // continue to legacy fallback below
     }
@@ -1498,16 +1637,14 @@ function loadState() {
       const backupPath = path.join(getBackupDir(), `v1-auto-backup-${Date.now()}.json`);
       fs.writeFileSync(backupPath, raw, 'utf-8');
       const migrated = migrateLegacyState(parsed, 'legacy-path');
-      saveState(migrated);
-      return migrated;
+      return cacheLoadedState(migrated, true);
     } catch (_error) {
       // continue to fresh state below
     }
   }
 
   const fresh = normalizeState(structuredClone(DEFAULT_STATE));
-  saveState(fresh);
-  return fresh;
+  return cacheLoadedState(fresh, true);
 }
 
 function saveState(nextState) {
@@ -1530,7 +1667,7 @@ function updateState(updater) {
   return saveState(next);
 }
 
-function updateStateSegments(selection = {}, updater) {
+function updateStateSegments(selection = {}, updater, readingEvent = null) {
   const current = loadState();
   const allowedBySegment = { root: ROOT_STATE_KEYS, ...USER_DATA_KEY_GROUPS };
   const selectedEntries = Object.entries(selection || {}).filter(([segment]) => allowedBySegment[segment]);
@@ -1547,8 +1684,20 @@ function updateStateSegments(selection = {}, updater) {
     });
   });
   const updated = updater(next) || next;
+  if (readingProgressRepository && updated.progress !== current.progress) {
+    updated.progress = normalizeReadingProgress(updated.progress);
+  }
+  if (!runtimeStateReadOnly) {
+    if (profileStateRepository) profileStateRepository.write(current, updated, readingEvent);
+    else if (readingProgressRepository && updated.progress !== current.progress) {
+      readingProgressRepository.write(current.progress, updated.progress);
+    }
+  }
   cachedState = updated;
-  scheduleStateWrite(updated, selectedEntries.map(([segment]) => segment));
+  if (!runtimeStateReadOnly && (!profileStateRepository
+    || JSON_BOOTSTRAP_KEYS.some((key) => updated[key] !== current[key]))) {
+    scheduleStateWrite(updated, profileStateRepository ? ['root'] : selectedEntries.map(([segment]) => segment));
+  }
   return updated;
 }
 
@@ -1744,9 +1893,9 @@ function clearDirectoryContents(dirPath) {
   }
 }
 
-function clearDerivedArtifacts() {
-  clearDirectoryContents(getDerivedDir());
-  clearDirectoryContents(getCacheDir());
+function clearMediaCaches() {
+  clearDirectoryContents(getThumbnailDir());
+  clearDirectoryContents(getCbzCacheDir());
   return {
     derivedDir: getDerivedDir(),
     cacheDir: getCacheDir(),
@@ -2027,6 +2176,8 @@ module.exports = {
   DEFAULT_STATE,
   normalizeState,
   normalizePersistedSessionPayload,
+  readLegacyProgress,
+  readLegacyProfileState,
   loadState,
   saveState,
   activateRuntimeStateOverride,
@@ -2034,6 +2185,11 @@ module.exports = {
   updateStateSegments,
   flushStateWrites,
   getUserDataPath,
+  setRuntimeProfileDirectory,
+  useReadingProgressRepository,
+  useProfileStateRepository,
+  SQLITE_PROFILE_STATE_KEYS,
+  isReadingProgressInSqlite,
   getStateDir,
   getStatePath,
   getLegacyV2StatePath,
@@ -2047,7 +2203,7 @@ module.exports = {
   getBackupImportJournalPath,
   getThumbnailDir,
   getCbzCacheDir,
-  clearDerivedArtifacts,
+  clearMediaCaches,
   createBackup,
   exportBackup,
   importBackup,

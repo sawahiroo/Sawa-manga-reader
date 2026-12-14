@@ -1,0 +1,58 @@
+.reader-vision-panel {
+  position: fixed;
+  z-index: 45;
+  inset: clamp(0.35rem, 3vh, 2rem) clamp(0.35rem, 6vw, 6rem);
+  margin: 0;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  padding: clamp(0.7rem, 2vw, 1.4rem);
+  border: 1px solid var(--kv-line, var(--border, #636b78));
+  border-radius: 0.7rem;
+  background: var(--kv-panel, var(--bg-elevated-2, #161c26));
+  color: var(--kv-text, var(--text, #fff));
+}
+.reader-vision-panel::backdrop { background: #0009; }
+
+.vision-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+.vision-head { justify-content: space-between; }
+.vision-head h2, .reader-vision-panel p { margin: 0; }
+.reader-vision-panel :is(button, input, select):focus-visible { outline: 2px solid var(--kv-accent, var(--accent, #9fb6ff)); }
+.reader-vision-panel [aria-pressed="true"] { border-color: var(--kv-accent, var(--accent, #9fb6ff)); }
+.reader-vision-panel :is(select, input[type="number"]) {
+  max-width: 100%;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--kv-line, var(--border, #636b78));
+  border-radius: 0.3rem;
+  background: var(--kv-panel, var(--bg-elevated-2, #161c26));
+  color: inherit;
+}
+.vision-options[open] > summary { margin-bottom: 0.55rem; }
+.vision-image-stage { display: flex; justify-content: center; }
+.vision-case-image { display: inline-block; position: relative; max-width: 100%; }
+.vision-case-image.is-editing { cursor: crosshair; touch-action: none; }
+.vision-case-image > img { display: block; max-width: 100%; max-height: 60vh; }
+.vision-case-image.is-zoomed { overflow: hidden; }
+.vision-case-image.is-zoomed > img { position: absolute; max-width: none; max-height: none; }
+.vision-case-marker {
+  position: absolute;
+  display: flex;
+  align-items: start;
+  justify-content: start;
+  padding: 0.15rem;
+  border: 1px solid #fff;
+  border-radius: 0.2rem;
+  background: #16204e46;
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+}
+.vision-case-marker[aria-pressed="true"] { border-width: 2px; background: #06318455; }
+.vision-case-draft { border-style: dashed; pointer-events: none; }
+.vision-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; }
+.vision-comparison figure { margin: 0; text-align: center; }
+.vision-comparison figcaption { margin-bottom: 0.4rem; }
+.vision-comparison img { max-width: 100%; max-height: 55vh; object-fit: contain; }

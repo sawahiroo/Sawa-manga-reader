@@ -1,9 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { MAX_PDF_BYTES } = require('./mediaFileAccess.cjs');
+const { isArchiveFile } = require('./archiveTypes.cjs');
+const { isOrganizerDirectory } = require('./organizerPaths.cjs');
 
 const IMAGE_TYPES = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif', '.jfif', '.svg', '.tif', '.tiff']);
-const FILE_TYPES = new Set([...IMAGE_TYPES, '.pdf', '.cbz']);
+const FILE_TYPES = new Set([...IMAGE_TYPES, '.pdf']);
 
 function isWithin(root, target) {
   const relative = path.relative(root, target);
@@ -19,7 +21,7 @@ function canonicalRoots(paths) {
   return [...new Set(paths.filter(Boolean).flatMap(candidate => [candidate, realPath(candidate)].filter(Boolean)))];
 }
 
-function createMediaPolicy({ getState, getLibrary, getManagedCoverDir, getUserDataPath, isVaultLocked }) {
+function createMediaPolicy({ getState, getLibrary, getManagedCoverDir, getUserDataPath, isVaultLocked, isConnectedFile = () => false }) {
   let previousState;
   let previousLibrary;
   let snapshot;
@@ -78,22 +80,24 @@ function createMediaPolicy({ getState, getLibrary, getManagedCoverDir, getUserDa
 
   function resolve(candidate, purpose = 'asset') {
     const target = realPath(candidate);
-    if (!target || target.split(path.sep).some(segment => segment.toLowerCase() === '.sawa-corbeille')) return null;
+    if (!target || target.split(path.sep).some(segment => segment.toLowerCase() === '.sawa-corbeille' || isOrganizerDirectory(segment))) return null;
     const access = getSnapshot();
     if (access.denied.some(root => isWithin(root, candidate) || isWithin(root, target))) return null;
     const extension = path.extname(target).toLowerCase();
     const inLibrary = access.libraryRoots.some(root => isWithin(root, target));
+    const connected = ['asset', 'pdf', 'archive', 'chapter'].includes(purpose) && isConnectedFile(target);
     const externalImage = IMAGE_TYPES.has(extension)
       && (target === access.background || (access.managedCovers && isWithin(access.managedCovers, target)));
     if (access.unmanagedPrivate && target !== access.background) return null;
-    if (!inLibrary && !externalImage) return null;
+    if (!inLibrary && !externalImage && !connected) return null;
     try {
       const stats = fs.statSync(target);
       if (stats.isDirectory()) return purpose === 'chapter' && inLibrary ? target : null;
-      if (!stats.isFile() || !FILE_TYPES.has(extension)) return null;
-      if (purpose === 'archive') return extension === '.cbz' ? target : null;
+      const archive = isArchiveFile(target);
+      if (!stats.isFile() || (!FILE_TYPES.has(extension) && !archive)) return null;
+      if (purpose === 'archive') return archive ? target : null;
       if (purpose === 'pdf') return extension === '.pdf' && stats.size <= MAX_PDF_BYTES ? target : null;
-      if (purpose === 'asset' && (extension === '.cbz' || stats.size > MAX_PDF_BYTES)) return null;
+      if (purpose === 'asset' && (archive || stats.size > MAX_PDF_BYTES)) return null;
       return target;
     } catch {
       return null;

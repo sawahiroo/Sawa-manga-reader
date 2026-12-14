@@ -49,6 +49,7 @@ let cachedSourcesPath = '';
 let cachedSourcesState = null;
 let cachedSourcesJson = '';
 let queuedSourcesJson = '';
+let sourcesRepository = null;
 
 function nowIso() {
   return new Date().toISOString();
@@ -336,11 +337,24 @@ function getSeriesProvenancePath(seriesPath = '') {
 
 function readSeriesProvenanceForManga(manga = {}) {
   const provenancePath = getSeriesProvenancePath(manga?.path);
-  if (!provenancePath || !fs.existsSync(provenancePath)) return null;
+  if (!provenancePath) return null;
+  try {
+    const stats = fs.lstatSync(provenancePath, { throwIfNoEntry: false });
+    if (!stats?.isFile() || stats.size > 4 * 1024 * 1024) return null;
+  } catch (_error) {
+    return null;
+  }
   const provenance = readJsonSafe(provenancePath, null);
   if (!provenance || typeof provenance !== 'object') return null;
   if (normalizeString(provenance.pluginId, SOURCE_PLUGIN_ID) !== SOURCE_PLUGIN_ID) return null;
   return provenance;
+}
+
+function canShareSeriesLink(left, right) {
+  const leftPath = normalizePathString(left.localSeriesPath);
+  const rightPath = normalizePathString(right.localSeriesPath);
+  if (leftPath && rightPath) return leftPath === rightPath;
+  return !left.localMangaId || !right.localMangaId || left.localMangaId === right.localMangaId;
 }
 
 function mergeSeriesLinkChapterState(current = {}, next = {}) {
@@ -361,6 +375,7 @@ function findSeriesLinkIndex(entries = [], candidate = {}) {
   const normalizedMangaId = normalizeString(candidate.localMangaId);
   const normalizedSeriesPath = normalizePathString(candidate.localSeriesPath);
   return (Array.isArray(entries) ? entries : []).findIndex((entry) => {
+    if (!canShareSeriesLink(entry, candidate)) return false;
     if (normalizedContentId && entry.localContentId === normalizedContentId) return true;
     if (normalizedMangaId && entry.localMangaId === normalizedMangaId) return true;
     if (normalizedSeriesPath && normalizePathString(entry.localSeriesPath) === normalizedSeriesPath) return true;
@@ -402,7 +417,9 @@ function createSeriesLinkLookup(entries) {
     find(candidate) {
       let first = Infinity;
       for (const key of keysFor(candidate)) {
-        for (const index of indexes.get(key) || []) first = Math.min(first, index);
+        for (const index of indexes.get(key) || []) {
+          if (canShareSeriesLink(entries[index], candidate)) first = Math.min(first, index);
+        }
       }
       return Number.isFinite(first) ? first : -1;
     }
@@ -917,6 +934,11 @@ function normalizeSourcesState(input = {}) {
 function loadSourcesState() {
   const statePath = getSourcesStatePath();
   if (cachedSourcesState && cachedSourcesPath === statePath) return cachedSourcesState;
+  if (sourcesRepository) {
+    cachedSourcesPath = statePath;
+    cachedSourcesState = normalizeSourcesState(sourcesRepository.readSources() || DEFAULT_SOURCE_STATE);
+    return cachedSourcesState;
+  }
   const raw = readJsonSafe(statePath, DEFAULT_SOURCE_STATE);
   const normalized = normalizeSourcesState(raw);
   const normalizedJson = JSON.stringify(normalized, null, 2);
@@ -934,6 +956,12 @@ function loadSourcesState() {
 function saveSourcesState(nextState) {
   const normalized = normalizeSourcesState(nextState);
   const statePath = getSourcesStatePath();
+  if (sourcesRepository) {
+    sourcesRepository.writeSources(normalized);
+    cachedSourcesPath = statePath;
+    cachedSourcesState = normalized;
+    return normalized;
+  }
   const serialized = JSON.stringify(normalized, null, 2);
   if (
     cachedSourcesPath === statePath
@@ -960,6 +988,11 @@ function invalidateSourcesStateCache() {
   cachedSourcesState = null;
   cachedSourcesJson = '';
   queuedSourcesJson = '';
+}
+
+function useSourcesRepository(repository) {
+  sourcesRepository = repository;
+  invalidateSourcesStateCache();
 }
 
 async function flushSourcesStateWrites() {
@@ -2155,17 +2188,54 @@ function getSeriesLinkForManga(input = {}) {
   const normalizedContentId = normalizeString(input.localContentId || input.contentId);
   const normalizedMangaId = normalizeString(input.localMangaId || input.mangaId || input.id);
   const normalizedSeriesPath = normalizePathString(input.localSeriesPath || input.path);
-  return listLinkedSeries().find((entry) => {
-    if (normalizedContentId && entry.localContentId === normalizedContentId) return true;
-    if (normalizedMangaId && entry.localMangaId === normalizedMangaId) return true;
-    if (normalizedSeriesPath && normalizePathString(entry.localSeriesPath) === normalizedSeriesPath) return true;
-    return false;
-  }) || null;
+  const links = listLinkedSeries();
+  return links.find((entry) => normalizedSeriesPath && normalizePathString(entry.localSeriesPath) === normalizedSeriesPath)
+    || links.find((entry) => normalizedMangaId && entry.localMangaId === normalizedMangaId)
+    || links.find((entry) => normalizedContentId && entry.localContentId === normalizedContentId
+      && canShareSeriesLink(entry, { localSeriesPath: normalizedSeriesPath, localMangaId: normalizedMangaId }))
+    || null;
 }
 
-function reconcileSeriesLinksWithLibrary(mangas = []) {
+function getEditionCatalogLink(manga) {
+  const seriesPath = normalizePathString(manga.path);
+  const matches = listLinkedSeries().filter((entry) => entry.localSeriesPath
+    ? normalizePathString(entry.localSeriesPath) === seriesPath
+    : entry.localMangaId && entry.localMangaId === manga.id);
+  const fromProvenance = buildSeriesLinkFromProvenance(manga);
+  if (fromProvenance) matches.push(fromProvenance);
+  const identities = new Set(matches.map(({ connectorId, seriesId }) => JSON.stringify([connectorId, seriesId])));
+  return { link: identities.size === 1 ? matches[0] : null, conflict: identities.size > 1 };
+}
+
+function getEditionChapterProvenance(manga, link, chapters) {
+  const provenance = readSeriesProvenanceForManga(manga);
+  const recorded = provenance?.connectorId === link.connectorId && provenance?.seriesId === link.seriesId
+    && Array.isArray(provenance.chapters) ? provenance.chapters : [];
+  const remoteById = new Map(chapters.map((chapter) => [chapter.id, chapter]));
+  const remoteByFolder = new Map();
+  for (const { folderName, chapterId } of recorded) {
+    if (!folderName || path.basename(folderName) !== folderName) continue;
+    const key = normalizePathString(path.join(manga.path, folderName));
+    remoteByFolder.set(key, remoteByFolder.has(key) ? null : remoteById.get(chapterId));
+  }
+  const knownLocations = new Set(manga.chapters.map(chapter => normalizePathString(chapter.path)));
+  const imported = new Map();
+  for (const entry of loadSourcesState().importHistory) {
+    if (entry.connectorId !== link.connectorId || entry.seriesId !== link.seriesId) continue;
+    const key = normalizePathString(entry.localPath);
+    const remote = remoteById.get(entry.chapterId);
+    if (remote && knownLocations.has(key)) imported.set(key, imported.has(key) && imported.get(key) !== remote ? null : remote);
+  }
+  return new Map(manga.chapters.flatMap((chapter) => {
+    const key = normalizePathString(chapter.path);
+    const remote = imported.has(key) ? imported.get(key) : remoteByFolder.get(key);
+    return remote ? [[chapter.id, remote]] : [];
+  }));
+}
+
+function reconcileSeriesLinksWithLibrary(mangas = [], sourceState = null) {
   const safeMangas = Array.isArray(mangas) ? mangas : [];
-  const nextState = updateSourcesState((draft) => {
+  const reconcile = (draft) => {
     if (!safeMangas.length) return draft;
 
     const mangaByContentId = new Map();
@@ -2175,7 +2245,7 @@ function reconcileSeriesLinksWithLibrary(mangas = []) {
     const seriesLinkLookup = createSeriesLinkLookup(draft.seriesLinks);
 
     safeMangas.forEach((manga) => {
-      if (manga?.contentId) mangaByContentId.set(manga.contentId, manga);
+      if (manga?.contentId) mangaByContentId.set(manga.contentId, mangaByContentId.has(manga.contentId) ? null : manga);
       if (manga?.id) mangaById.set(manga.id, manga);
       const normalizedPath = normalizePathString(manga?.path);
       if (normalizedPath) mangaByPath.set(normalizedPath, manga);
@@ -2206,9 +2276,9 @@ function reconcileSeriesLinksWithLibrary(mangas = []) {
 
     if (!draft.seriesLinks.length) return draft;
     draft.seriesLinks = draft.seriesLinks.map((entry) => {
-      const match = (entry.localContentId && mangaByContentId.get(entry.localContentId))
+      const match = mangaByPath.get(normalizePathString(entry.localSeriesPath))
         || (entry.localMangaId && mangaById.get(entry.localMangaId))
-        || mangaByPath.get(normalizePathString(entry.localSeriesPath))
+        || (!entry.localSeriesPath && !entry.localMangaId && entry.localContentId && mangaByContentId.get(entry.localContentId))
         || null;
       if (!match) return entry;
       return normalizeSeriesLink({
@@ -2232,8 +2302,8 @@ function reconcileSeriesLinksWithLibrary(mangas = []) {
       return String(leftKey).localeCompare(String(rightKey));
     });
     return draft;
-  });
-  return nextState.seriesLinks;
+  };
+  return (sourceState ? reconcile(structuredClone(sourceState)) : updateSourcesState(reconcile)).seriesLinks;
 }
 
 function markSeriesRecent(input = {}) {
@@ -2277,6 +2347,7 @@ module.exports = {
   saveSourcesState,
   updateSourcesState,
   invalidateSourcesStateCache,
+  useSourcesRepository,
   flushSourcesStateWrites,
   getSourcesPersistenceStatus,
   getSourcesStatePath,
@@ -2307,6 +2378,8 @@ module.exports = {
   listLinkedSeries,
   getImportedChapterIdsForSeries,
   getSeriesLinkForManga,
+  getEditionCatalogLink,
+  getEditionChapterProvenance,
   reconcileSeriesLinksWithLibrary,
   markSeriesRecent,
   pinConnector

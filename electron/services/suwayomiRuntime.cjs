@@ -90,6 +90,17 @@ function getRuntimeProcessMarkerPath() {
   return path.join(getRuntimeRootDir(), 'sawa-runtime-process.json');
 }
 
+function canAttachToRuntime(rootDir, port) {
+  try {
+    const marker = JSON.parse(fs.readFileSync(getRuntimeProcessMarkerPath(), 'utf8'));
+    if (marker.rootDir !== rootDir || marker.port !== port || !Number.isSafeInteger(marker.pid) || marker.pid <= 0) return false;
+    process.kill(marker.pid, 0);
+    return true;
+  } catch (_error) {
+    return false;
+  }
+}
+
 function getRuntimeBaseUrl() {
   return runtimeStatus.baseUrl || (
     runtimeStatus.port ? `http://127.0.0.1:${runtimeStatus.port}` : ''
@@ -335,7 +346,7 @@ function registerProcess(proc) {
   });
 }
 
-async function graphqlRequestAt(baseUrl, query, variables = {}) {
+async function graphqlRequestAt(baseUrl, query, variables = {}, { signal } = {}) {
   const normalizedBaseUrl = normalizeText(baseUrl);
   if (!normalizedBaseUrl) {
     throw new Error('Le moteur Suwayomi n est pas demarre.');
@@ -348,11 +359,14 @@ async function graphqlRequestAt(baseUrl, query, variables = {}) {
       'Content-Type': 'application/json',
       'User-Agent': 'Sawa Manga Library/5.0.1'
     },
-    body: JSON.stringify({ query, variables })
+    body: JSON.stringify({ query, variables }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000)
   });
 
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+    throw Object.assign(new Error(`HTTP ${response.status}`), {
+      status: response.status, retryAfter: response.headers.get('retry-after')
+    });
   }
 
   const payload = await response.json();
@@ -363,12 +377,12 @@ async function graphqlRequestAt(baseUrl, query, variables = {}) {
   return payload?.data || {};
 }
 
-async function graphqlRequest(query, variables = {}) {
+async function graphqlRequest(query, variables = {}, options) {
   const baseUrl = getRuntimeBaseUrl();
   if (!baseUrl) {
     throw new Error('Le moteur Suwayomi n est pas demarre.');
   }
-  return graphqlRequestAt(baseUrl, query, variables);
+  return graphqlRequestAt(baseUrl, query, variables, options);
 }
 
 async function pingRuntimeAtPort(port) {
@@ -574,7 +588,7 @@ async function startRuntime(options = {}) {
   const rootDir = getRuntimeRootDir();
   const downloadsPath = getRuntimeDownloadsDir();
 
-  if (Number.isFinite(existingPort) && existingPort > 0) {
+  if (Number.isFinite(existingPort) && existingPort > 0 && canAttachToRuntime(rootDir, existingPort)) {
     try {
       const aboutServer = await pingRuntimeAtPort(existingPort);
       if (aboutServer?.version) {
@@ -962,7 +976,7 @@ async function getManga(mangaId) {
   return data?.manga || null;
 }
 
-async function fetchChapters(mangaId) {
+async function fetchChapters(mangaId, options) {
   const data = await graphqlRequest(`
     mutation SawaFetchChapters($mangaId: Int!) {
       fetchChapters(input: { mangaId: $mangaId }) {
@@ -982,7 +996,7 @@ async function fetchChapters(mangaId) {
     }
   `, {
     mangaId: Number(mangaId)
-  });
+  }, options);
   return Array.isArray(data?.fetchChapters?.chapters)
     ? data.fetchChapters.chapters
     : [];

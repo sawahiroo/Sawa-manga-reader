@@ -1,0 +1,48 @@
+.connected-library {
+  --connected-line: var(--kv-line, var(--border, #777));
+  --connected-surface: var(--kv-panel, var(--bg-elevated-2, transparent));
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  padding: clamp(0.65rem, 2vw, 1.4rem);
+  color: var(--kv-text, var(--text));
+}
+
+.connected-library p { margin: 0; }
+.connected-library [role="status"]:empty { display: none; }
+.connected-library [role="alert"] { color: var(--danger, #f39890); }
+.connected-library [aria-pressed="true"] { border-color: var(--kv-accent, var(--accent, #8ca4ff)); }
+.connected-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+
+.connected-card {
+  min-width: 0;
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--connected-line);
+  border-radius: 0.6rem;
+  background: var(--connected-surface);
+  overflow-wrap: anywhere;
+}
+.connected-card > summary { cursor: pointer; }
+.connected-card[open] > summary { margin-bottom: 0.7rem; }
+.connected-card h3 { margin: 0; }
+.connected-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.7rem; align-items: end; }
+.connected-form > label { display: grid; align-content: end; gap: 0.25rem; }
+.connected-form .connected-checkbox, .connected-checkbox { display: flex; align-items: center; gap: 0.4rem; }
+.connected-wide { grid-column: 1 / -1; }
+.connected-work-choice, .connected-library :is(input, select) { max-width: 100%; }
+.connected-library :is(input:not([type="checkbox"]), select) {
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--connected-line);
+  border-radius: 0.35rem;
+  background: var(--connected-surface);
+  color: inherit;
+}
+.connected-list { display: grid; gap: 0.35rem; padding: 0; margin: 0; list-style: none; }
+.connected-list > li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.connected-list > li > span:first-child { flex: 1 1 12rem; }
+.connected-reader { justify-items: center; }
+.connected-page { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; }

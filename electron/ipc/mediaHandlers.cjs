@@ -1,14 +1,32 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { MEDIA_IPC, parseMediaPath, parseMediaFailure } = require('../../packages/contracts/media.cjs');
+const {
+  MEDIA_IPC, parseMediaPath, parseMediaFailure, parseChapterPageRequestId
+} = require('../../packages/contracts/media.cjs');
 const { MAX_PDF_BYTES, readAllowedPdfBuffer, resolveAllowedPdfPath } = require('../services/mediaFileAccess.cjs');
 
 function registerMediaHandlers(ipcMain, {
-  policy, shell, loadState, updateState, getChapterPages, isPdfFile,
+  policy, shell, loadState, updateState, getChapterPages, isPdfFile, inspectArchive,
   readPdfPageCount, getLogDir, recordMeasurement, measureSync
 }) {
   const recentFailures = new Map();
+  const activePageRequests = new WeakMap();
   const invalidPath = () => ({ ok: false, error: 'Chemin média refusé ou introuvable.' });
+
+  ipcMain.handle(MEDIA_IPC.inspectArchive, async (_event, input) => {
+    const requested = parseMediaPath(input);
+    const allowed = policy.resolve(requested, 'archive');
+    const denied = { ok: false, code: 'ARCHIVE_IO' };
+    if (!allowed) return denied;
+    try {
+      const { checkedEntries } = await inspectArchive(allowed);
+      return policy.resolve(requested, 'archive') === allowed ? { ok: true, checkedEntries } : denied;
+    } catch (error) {
+      if (policy.resolve(requested, 'archive') !== allowed) return denied;
+      const code = error?.code;
+      return { ok: false, code: /^(?:ARCHIVE_|NATIVE_)[A-Z_]+$/.test(code || '') ? code : 'ARCHIVE_IO' };
+    }
+  });
 
   ipcMain.handle(MEDIA_IPC.openSource, async (_event, input) => {
     const resolved = policy.resolve(parseMediaPath(input), 'open');
@@ -38,16 +56,51 @@ function registerMediaHandlers(ipcMain, {
     return { ok: true };
   });
 
-  ipcMain.handle(MEDIA_IPC.getChapterPages, async (_event, input) => {
+  ipcMain.handle(MEDIA_IPC.cancelChapterPages, (event, input) => {
+    const requestId = parseChapterPageRequestId(input);
+    if (requestId && event?.sender) activePageRequests.get(event.sender)?.requests.get(requestId)?.abort();
+  });
+
+  ipcMain.handle(MEDIA_IPC.getChapterPages, async (event, input, options) => {
+    const requestedPath = parseMediaPath(input);
+    const sender = event?.sender;
+    const requestId = parseChapterPageRequestId(options?.requestId);
+    if (options !== undefined && (!sender || !requestId)) return [];
+    const controller = new AbortController();
+    let removeRequest;
+    if (requestId && sender) {
+      let owner = activePageRequests.get(sender);
+      if (!owner) {
+        const requests = new Map();
+        const abortAll = () => {
+          for (const pending of requests.values()) pending.abort();
+        };
+        sender.once('destroyed', abortAll);
+        owner = { requests, abortAll };
+        activePageRequests.set(sender, owner);
+      }
+      const { requests, abortAll } = owner;
+      if (requests.has(requestId) || requests.size >= 128) return [];
+      requests.set(requestId, controller);
+      removeRequest = () => {
+        requests.delete(requestId);
+        if (requests.size === 0) {
+          sender.removeListener('destroyed', abortAll);
+          activePageRequests.delete(sender);
+        }
+      };
+    }
+
+    const { signal } = controller;
+    let chapterPath;
     try {
-      const requestedPath = parseMediaPath(input);
-      const chapterPath = policy.resolve(requestedPath, 'chapter');
+      chapterPath = policy.resolve(requestedPath, 'chapter');
       if (!chapterPath) return [];
       if (isPdfFile(chapterPath)) {
         const allowed = resolveAllowedPdfPath(chapterPath, { roots: [chapterPath] });
         if (!allowed) return [];
         const pageCount = await readPdfPageCount(allowed.resolvedPath, { maxBytes: MAX_PDF_BYTES });
-        if (policy.resolve(requestedPath, 'chapter') !== chapterPath) return [];
+        if (signal.aborted || policy.resolve(requestedPath, 'chapter') !== chapterPath) return [];
         if (pageCount > 0) {
           updateState(state => {
             state.pdfMeta = state.pdfMeta || {};
@@ -60,9 +113,19 @@ function registerMediaHandlers(ipcMain, {
           });
         }
       }
-      return getChapterPages(chapterPath, loadState());
-    } catch {
+      const priority = options?.priority === 'background' ? 'background' : 'read';
+      const diagnostics = options?.diagnostics === true;
+      const pages = await getChapterPages(chapterPath, loadState(), { signal, priority, diagnostics });
+      return !signal.aborted && policy.resolve(requestedPath, 'chapter') === chapterPath ? pages : [];
+    } catch (error) {
+      if (!signal.aborted && options?.diagnostics === true
+          && chapterPath && policy.resolve(requestedPath, 'chapter') === chapterPath
+          && (error?.code === 'NATIVE_UNAVAILABLE' || /^ARCHIVE_[A-Z_]+$/.test(error?.code || ''))) {
+        throw new Error(error.code);
+      }
       return [];
+    } finally {
+      removeRequest?.();
     }
   });
 

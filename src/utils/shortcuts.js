@@ -5,6 +5,7 @@ export const DEFAULT_SHORTCUTS = {
   prevChapter: { label: 'Chapitre precedent', keys: ['Ctrl', 'ArrowLeft'] },
   toggleFullscreen: { label: 'Plein ecran', keys: ['F'] },
   toggleUI: { label: 'Masquer/Afficher l\'UI', keys: ['H'] },
+  toggleAutoPlayback: { label: 'Lancer ou mettre en pause la lecture automatique', keys: ['P'] },
   zoomIn: { label: 'Zoom +', keys: ['+'] },
   zoomOut: { label: 'Zoom -', keys: ['-'] },
   zoomReset: { label: 'Zoom 100%', keys: ['0'] },

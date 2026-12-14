@@ -9,10 +9,15 @@ const crypto = require('crypto');
 const {
   isCbzFile,
   listCbzImageEntriesSync,
-  loadComicInfoForSourceSync
+  loadComicInfoForSourceSync,
+  selectArchiveImageEntries
 } = require('./archive.cjs');
+const { archiveFormat, isArchiveFile } = require('./archiveTypes.cjs');
+const { catalogFormatForScan } = require('./archiveNativeFormats.cjs');
+const { analyzeChapterSequence, getVolumeFolderNumber } = require('../../packages/domain/chapterSequence.cjs');
 const { measureSync } = require('./perfDiagnostics.cjs');
 const { isTrashDirectoryName } = require('./localTrash.cjs');
+const { isOrganizerDirectory } = require('./organizerPaths.cjs');
 
 const IMAGE_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif', '.jfif', '.svg', '.tif', '.tiff'
@@ -125,6 +130,7 @@ const SCAN_ENTRY_COMPARISON_FIELDS = [
   'size',
   'mtimeMs',
   'healthStatus',
+  'chapterNumberingKey',
   'signature'
 ];
 
@@ -142,6 +148,14 @@ function areScanEntriesEquivalent(left, right) {
     const rightValue = right?.[field] ?? null;
     if (field === 'path') return normalizePathKey(leftValue) === normalizePathKey(rightValue);
     return leftValue === rightValue;
+  });
+}
+
+function hasCategoryAvailabilityChanged(persistedCategories = [], scannedCategories = []) {
+  const scannedById = new Map(scannedCategories.map(category => [String(category.id), category]));
+  return persistedCategories.some(category => {
+    const availability = scannedById.get(String(category.id))?.exists === false ? 'missing' : 'available';
+    return (category.availability || 'available') !== availability;
   });
 }
 
@@ -246,7 +260,7 @@ function makeImagePage(pagePath, index, chapterId) {
   };
 }
 
-function makeCbzPage(chapterPath, entryName, index, chapterId) {
+function makeArchivePage(chapterPath, entryName, index, chapterId, containerType) {
   return {
     id: makeId('cbzpage', `${chapterPath}::${entryName}`),
     chapterId,
@@ -257,7 +271,7 @@ function makeCbzPage(chapterPath, entryName, index, chapterId) {
     archiveEntryName: entryName,
     src: toCbzSrc(chapterPath, entryName),
     sourceType: 'image',
-    containerType: 'cbz'
+    containerType
   };
 }
 
@@ -304,7 +318,7 @@ function summarizeFolderChapter(directoryPath) {
 }
 
 function computeChapterContentId({ containerType, filePath, size, pageCount, signature, pagePaths = [] }) {
-  if (containerType === 'pdf' || containerType === 'cbz') {
+  if (containerType !== 'folder') {
     const prefix = readFileSignature(filePath);
     return `content_ch_${digestParts(containerType, [size, pageCount, signature, prefix])}`;
   }
@@ -404,15 +418,22 @@ function resolveCover(metadata, firstChapter = null) {
   return { coverSrc: null, coverType: 'default', coverMediaType: 'image', coverFilePath: null, coverPageNumber: 1 };
 }
 
-function readComicInfoForChapter(chapterPath) {
+function readComicInfoForChapter(chapterPath, containerType) {
   try {
-    return loadComicInfoForSourceSync(chapterPath);
+    const comicInfo = loadComicInfoForSourceSync(chapterPath);
+    if (!comicInfo?.sidecarPath) return comicInfo;
+    const localSidecar = containerType === 'folder'
+      ? path.join(chapterPath, 'ComicInfo.xml')
+      : path.join(path.dirname(chapterPath), `${path.basename(chapterPath, path.extname(chapterPath))}.ComicInfo.xml`);
+    return { ...comicInfo, sharedSidecar: normalizePathKey(comicInfo.sidecarPath) !== normalizePathKey(localSidecar) };
   } catch (_) {
     return null;
   }
 }
 
-function scanChapterSummary(chapterPath, chapterName, persistedState, previousScan, isOneShot = false) {
+function scanChapterSummary(chapterPath, chapterName, persistedState, previousScan, {
+  isOneShot = false, volumeFolderNumber = null
+} = {}) {
   const locationId = makeLocationId(chapterPath);
   const legacyChapterId = isOneShot
     ? makeId('chapter', `${chapterPath}::oneshot`)
@@ -421,7 +442,8 @@ function scanChapterSummary(chapterPath, chapterName, persistedState, previousSc
     || previousScan.byLegacyId.get(legacyChapterId)
     || null;
 
-  const containerType = isPdfFile(chapterPath) ? 'pdf' : (isCbzFile(chapterPath) ? 'cbz' : 'folder');
+  const format = archiveFormat(chapterPath);
+  const containerType = isPdfFile(chapterPath) ? 'pdf' : (isCbzFile(chapterPath) ? 'cbz' : (format || 'folder'));
   const progress = persistedState.progress?.[legacyChapterId] ?? null;
   const readingState = deriveChapterReadingState(legacyChapterId, persistedState);
   const isRead = readingState === 'read';
@@ -452,27 +474,32 @@ function scanChapterSummary(chapterPath, chapterName, persistedState, previousSc
     if (!contentId || Number(previousEntry?.size || 0) !== size || Number(previousEntry?.mtimeMs || 0) !== mtimeMs) {
       contentId = computeChapterContentId({ containerType, filePath: chapterPath, size, pageCount, signature });
     }
-  } else if (containerType === 'cbz') {
+  } else if (format) {
     const stats = safeStat(chapterPath);
     size = Number(stats?.size || 0);
     mtimeMs = Number(stats?.mtimeMs || 0);
 
     try {
-      const entries = listCbzImageEntriesSync(chapterPath);
-      pageCount = entries.length;
-      if (entries[0]) {
-        previewSrc = toCbzSrc(chapterPath, entries[0]);
-        previewFilePath = chapterPath;
+      const entries = listArchivePageNamesForScan(chapterPath, format);
+      if (entries) {
+        pageCount = entries.length;
+        if (entries[0]) {
+          previewSrc = toCbzSrc(chapterPath, entries[0]);
+          previewFilePath = chapterPath;
+        }
+        if (pageCount === 0) healthStatus = 'warning';
+        signature = digestParts(containerType, [size, pageCount, entries[0] || '', entries.at(-1) || '']);
+      } else {
+        pageCount = Number(previousEntry?.pageCount || 0);
+        signature = previousEntry?.signature || '';
       }
-      if (pageCount === 0) healthStatus = 'warning';
-      signature = digestParts('cbz', [size, pageCount, entries[0] || '', entries[entries.length - 1] || '']);
-    } catch (_) {
-      healthStatus = 'quarantined';
+    } catch (error) {
+      healthStatus = error.code === 'ARCHIVE_CORRUPT' ? 'quarantined' : 'warning';
       pageCount = Number(previousEntry?.pageCount || 0);
       signature = previousEntry?.signature || '';
     }
 
-    comicInfo = readComicInfoForChapter(chapterPath);
+    comicInfo = readComicInfoForChapter(chapterPath, containerType);
     if (!contentId || Number(previousEntry?.size || 0) !== size || Number(previousEntry?.mtimeMs || 0) !== mtimeMs) {
       contentId = computeChapterContentId({ containerType, filePath: chapterPath, size, pageCount, signature });
     }
@@ -497,13 +524,15 @@ function scanChapterSummary(chapterPath, chapterName, persistedState, previousSc
         pagePaths: summary.pagePaths
       });
     }
-    comicInfo = readComicInfoForChapter(chapterPath);
+    comicInfo = readComicInfoForChapter(chapterPath, containerType);
   }
 
   if (!contentId) {
     contentId = `content_ch_${digestParts('fallback-chapter', [chapterPath, size, pageCount, signature])}`;
   }
 
+  const numberingEvidence = [comicInfo?.sharedSidecar ? null : comicInfo?.number,
+    comicInfo?.volume, comicInfo?.language, volumeFolderNumber];
   const scanIndexEntry = {
     type: 'chapter',
     legacyId: legacyChapterId,
@@ -515,6 +544,7 @@ function scanChapterSummary(chapterPath, chapterName, persistedState, previousSc
     size,
     mtimeMs,
     healthStatus,
+    chapterNumberingKey: numberingEvidence.some(Boolean) ? JSON.stringify(numberingEvidence) : null,
     signature,
     updatedAt: new Date().toISOString()
   };
@@ -536,6 +566,7 @@ function scanChapterSummary(chapterPath, chapterName, persistedState, previousSc
     isRead,
     readingState,
     isOneShot,
+    volumeFolderNumber,
     sourceType: containerType === 'pdf' ? 'pdf' : 'image',
     containerType,
     healthStatus,
@@ -572,6 +603,32 @@ function buildAliases(mangaName, displayTitle, metadata = {}, primaryComicInfo =
   ).values()];
 }
 
+function isChapterSource(entry) {
+  return entry.isDirectory() ? !isTrashDirectoryName(entry.name) && !isOrganizerDirectory(entry.name)
+    : entry.isFile() && (isPdfFile(entry.name) || isArchiveFile(entry.name));
+}
+
+function chapterSource(directory, entry, volumeFolderNumber = null) {
+  return {
+    name: entry.isDirectory() ? entry.name : path.basename(entry.name, path.extname(entry.name)),
+    path: path.join(directory, entry.name),
+    volumeFolderNumber
+  };
+}
+
+function collectChapterSources(mangaPath, entries) {
+  return entries.filter(isChapterSource).flatMap((entry) => {
+    const source = chapterSource(mangaPath, entry);
+    const volume = entry.isDirectory() ? getVolumeFolderNumber(entry.name) : null;
+    if (volume === null) return [source];
+    const children = safeReadDir(source.path);
+    // Keep an image-filled volume readable as its own chapter.
+    if (children.some((child) => child.isFile() && isImageFile(child.name))) return [source];
+    const chapters = children.filter(isChapterSource);
+    return chapters.length ? chapters.map((chapter) => chapterSource(source.path, chapter, volume)) : [source];
+  }).sort((left, right) => naturalCompare(left.name, right.name));
+}
+
 function scanManga(mangaPath, persistedState, previousScan) {
   const mangaName = path.basename(mangaPath);
   const entries = safeReadDir(mangaPath);
@@ -584,23 +641,11 @@ function scanManga(mangaPath, persistedState, previousScan) {
   const metadata = persistedState.metadata?.[legacyMangaId] ?? {};
   const isFavorite = Boolean(persistedState.favorites?.[legacyMangaId]);
 
-  const childDirs = sortNames(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name));
-  const pdfFiles = sortNames(entries.filter((entry) => entry.isFile() && isPdfFile(entry.name)).map((entry) => entry.name));
-  const cbzFiles = sortNames(entries.filter((entry) => entry.isFile() && isCbzFile(entry.name)).map((entry) => entry.name));
-  const looseImages = sortNames(entries.filter((entry) => entry.isFile() && isImageFile(entry.name)).map((entry) => entry.name));
+  const sources = collectChapterSources(mangaPath, entries);
 
-  let chapters = [];
-  if (childDirs.length === 0 && pdfFiles.length === 0 && cbzFiles.length === 0 && looseImages.length > 0) {
-    chapters = [scanChapterSummary(mangaPath, 'Chapitre unique', persistedState, previousScan, true)];
-  } else {
-    const chapterEntries = [
-      ...childDirs.map((name) => ({ name, path: path.join(mangaPath, name) })),
-      ...pdfFiles.map((name) => ({ name: path.basename(name, path.extname(name)), path: path.join(mangaPath, name) })),
-      ...cbzFiles.map((name) => ({ name: path.basename(name, path.extname(name)), path: path.join(mangaPath, name) }))
-    ].sort((left, right) => naturalCompare(left.name, right.name));
-
-    chapters = chapterEntries.map((entry) => scanChapterSummary(entry.path, entry.name, persistedState, previousScan, false));
-  }
+  const chapters = sources.length === 0 && entries.some((entry) => entry.isFile() && isImageFile(entry.name))
+    ? [scanChapterSummary(mangaPath, 'Chapitre unique', persistedState, previousScan, { isOneShot: true })]
+    : sources.map((source) => scanChapterSummary(source.path, source.name, persistedState, previousScan, source));
 
   const chapterProgressEntries = chapters
     .map((chapter) => chapter.progress)
@@ -624,7 +669,9 @@ function scanManga(mangaPath, persistedState, previousScan) {
 
   const isRead = chapters.length > 0 && completedChapterCount === chapters.length;
   const readingState = deriveMangaReadingState(legacyMangaId, chapters, persistedState);
-  const primaryComicInfo = chapters.find((chapter) => chapter.comicInfo)?.comicInfo || null;
+  const primaryComicInfo = chapters.map((chapter) => chapter.comicInfo).find((info) => (
+    info && (info.title || info.series || info.summary || info.writer || info.artist || info.year || info.tags?.length)
+  )) || null;
   const displayTitle = deriveDisplayTitle(mangaName, metadata, primaryComicInfo);
   const aliases = buildAliases(mangaName, displayTitle, metadata, primaryComicInfo);
   const tags = resolveTagsForManga(legacyMangaId, persistedState);
@@ -663,7 +710,7 @@ function scanManga(mangaPath, persistedState, previousScan) {
     isFavorite,
     isRead,
     readingState,
-    chapters,
+    ...analyzeChapterSequence(chapters),
     progress: {
       percent: progressPercent,
       completedChapterCount,
@@ -703,18 +750,30 @@ function scanManga(mangaPath, persistedState, previousScan) {
   return mangaEntry;
 }
 
-function getChapterPages(chapterPath, persistedState = {}) {
+function listArchivePageNamesForScan(chapterPath, format) {
+  if (format === 'zip') return listCbzImageEntriesSync(chapterPath);
+  if (format === 'epub') {
+    if (require('node:worker_threads').isMainThread) return null;
+    return require('./epub.cjs').catalogEpub(chapterPath).map(({ fileName }) => fileName);
+  }
+  const entries = catalogFormatForScan(chapterPath, format);
+  return entries && selectArchiveImageEntries(entries).map(({ fileName }) => fileName);
+}
+
+function getChapterPages(chapterPath, persistedState = {}, archiveEntryNames = null) {
   if (isPdfFile(chapterPath)) {
     const chapterId = makeId('chapter', chapterPath);
     const pageCount = estimatePdfPageCount(chapterPath, chapterId, persistedState);
     return Array.from({ length: Math.max(1, pageCount) }, (_, index) => makePdfPage(chapterPath, index, chapterId));
   }
 
-  if (isCbzFile(chapterPath)) {
+  const format = archiveFormat(chapterPath);
+  if (format) {
     const chapterId = makeId('chapter', chapterPath);
+    const containerType = isCbzFile(chapterPath) ? 'cbz' : format;
     try {
-      const entries = listCbzImageEntriesSync(chapterPath);
-      return entries.map((entryName, index) => makeCbzPage(chapterPath, entryName, index, chapterId));
+      const entries = archiveEntryNames ?? listArchivePageNamesForScan(chapterPath, format) ?? [];
+      return entries.map((entryName, index) => makeArchivePage(chapterPath, entryName, index, chapterId, containerType));
     } catch (_) {
       return [];
     }
@@ -732,7 +791,7 @@ function scanLibraryInner(persistedState) {
     const exists = fs.existsSync(categoryRecord.path);
     const entries = exists ? safeReadDir(categoryRecord.path) : [];
     const mangaDirs = sortNames(entries
-      .filter((entry) => entry.isDirectory() && !isTrashDirectoryName(entry.name))
+      .filter((entry) => entry.isDirectory() && !isTrashDirectoryName(entry.name) && !isOrganizerDirectory(entry.name))
       .map((entry) => entry.name));
     const mangas = mangaDirs.map((dirName) => {
       const manga = scanManga(path.join(categoryRecord.path, dirName), persistedState, previousScan);
@@ -842,5 +901,6 @@ module.exports = {
   isPdfFile,
   isCbzFile,
   buildCompactIndex,
-  areScanIndexesEquivalent
+  areScanIndexesEquivalent,
+  hasCategoryAvailabilityChanged
 };

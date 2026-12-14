@@ -3,7 +3,9 @@
 const MEDIA_IPC = Object.freeze({
   openSource: 'media:openSource',
   reportFailure: 'media:reportFailure',
+  inspectArchive: 'media:inspectArchive',
   getChapterPages: 'library:getChapterPages',
+  cancelChapterPages: 'library:cancelChapterPages',
   readPdfData: 'library:readPdfData'
 });
 
@@ -12,6 +14,11 @@ function parseMediaPath(value) {
   return typeof value === 'string' && value.trim() && value.length <= 32768 && !value.includes('\0')
     ? value
     : null;
+}
+
+/** @param {unknown} value */
+function parseChapterPageRequestId(value) {
+  return typeof value === 'string' && /^[a-z0-9-]{1,64}$/i.test(value) ? value : null;
 }
 
 /**
@@ -36,4 +43,4 @@ function parseMediaFailure(value) {
   };
 }
 
-module.exports = { MEDIA_IPC, parseMediaPath, parseMediaFailure };
+module.exports = { MEDIA_IPC, parseMediaPath, parseMediaFailure, parseChapterPageRequestId };

@@ -3,10 +3,22 @@ import {
   createPanelFromDrag,
   getPagePanels,
   normalizePanelMap,
+  orderVisionPanels,
   replacePagePanels
 } from '../src/utils/guidedView.js';
 
 describe('guided view helpers', () => {
+  it('orders spanning panels before the lower row and honors the horizontal direction', () => {
+    const panels = [
+      { id: 'span', x: 2, y: 2, width: 45, height: 61 },
+      { id: 'top-right', x: 52, y: 2, width: 46, height: 29 },
+      { id: 'middle-right', x: 52, y: 36, width: 46, height: 27 },
+      { id: 'bottom', x: 2, y: 69, width: 96, height: 29 }
+    ];
+    expect(orderVisionPanels(panels).map(panel => panel.id)).toEqual(['span', 'top-right', 'middle-right', 'bottom']);
+    expect(orderVisionPanels(panels, 'rtl').map(panel => panel.id)).toEqual(['top-right', 'middle-right', 'span', 'bottom']);
+  });
+
   it('normalizes stored panel maps and keeps page panels addressable', () => {
     const normalized = normalizePanelMap({
       chapterId: 'chapter-1',

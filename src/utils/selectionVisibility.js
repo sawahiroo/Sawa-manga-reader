@@ -4,6 +4,8 @@ export const DASHBOARD_BLOCK_ORDER = Object.freeze([
   'quick-actions',
   'continue-reading',
   'recently-resumed',
+  'recommendations',
+  'reading-statistics',
   'recently-added',
   'new-chapters',
   'favorites',
@@ -36,6 +38,7 @@ function orderedDashboardBlocks(savedOrder = []) {
 export function buildDashboardSelectionModel({
   allMangas = [],
   favorites = [],
+  recommendations = [],
   persisted = {},
   ui = {}
 } = {}) {
@@ -65,6 +68,7 @@ export function buildDashboardSelectionModel({
   const sectionMangas = {
     'continue-reading': continueReading,
     'recently-resumed': recentlyResumed.slice(0, 12),
+    recommendations: recommendations.map(({ manga }) => manga),
     'recently-added': recentlyAdded.slice(0, 12),
     'new-chapters': newChapters,
     favorites,

@@ -3,6 +3,7 @@ const path = require('path');
 
 const { listAvailablePlugins } = require('./plugins.cjs');
 const { registerRemoteImage } = require('./remoteMedia.cjs');
+const { compareChapterCatalog } = require('../../packages/domain/chapterCompleteness.cjs');
 const {
   SOURCE_PLUGIN_ID,
   getSourceRuntimeImportsDir,
@@ -16,6 +17,8 @@ const {
   recordImportHistory,
   upsertSeriesLinkFromImport,
   getSeriesLinkForManga,
+  getEditionCatalogLink,
+  getEditionChapterProvenance,
   getImportedChapterIdsForSeries,
   markSeriesRecent
 } = require('./sourceRuntime.cjs');
@@ -155,6 +158,7 @@ function assertSourcesAddonEnabled(state = {}) {
 function runtimeFetch(url, options = {}) {
   return fetch(url, {
     ...options,
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
     headers: {
       'User-Agent': 'Sawa Manga Library/5.0.1',
       ...(options.headers || {})
@@ -171,7 +175,7 @@ async function fetchJson(url, options = {}) {
     }
   });
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+    throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, retryAfter: response.headers?.get?.('retry-after') });
   }
   return response.json();
 }
@@ -550,7 +554,7 @@ async function mangadexGetSeries(seriesId) {
   return hydrateMangaDexSeries(json?.data || {}, buildIncludedLookup(json?.included));
 }
 
-async function mangadexGetChapters(seriesId) {
+async function mangadexGetChapters(seriesId, { languages, signal, forUpdates } = {}) {
   const chapters = [];
   let offset = 0;
   const limit = 100;
@@ -560,13 +564,15 @@ async function mangadexGetChapters(seriesId) {
     url.searchParams.set('manga', seriesId);
     url.searchParams.set('limit', String(limit));
     url.searchParams.set('offset', String(offset));
-    url.searchParams.set('translatedLanguage[]', 'fr');
-    url.searchParams.set('translatedLanguage[]', 'en');
-    url.searchParams.set('order[volume]', 'asc');
-    url.searchParams.set('order[chapter]', 'asc');
-    url.searchParams.set('order[publishAt]', 'asc');
+    const requestedLanguages = languages?.length ? languages : ['fr', 'en'];
+    for (const language of requestedLanguages) url.searchParams.append('translatedLanguage[]', language);
+    if (!forUpdates) {
+      url.searchParams.set('order[volume]', 'asc');
+      url.searchParams.set('order[chapter]', 'asc');
+    }
+    url.searchParams.set('order[publishAt]', forUpdates ? 'desc' : 'asc');
 
-    const json = await fetchJson(url.toString());
+    const json = await fetchJson(url.toString(), { signal });
     const batch = Array.isArray(json?.data) ? json.data : [];
     chapters.push(...batch);
 
@@ -576,6 +582,61 @@ async function mangadexGetChapters(seriesId) {
   }
 
   return chapters.map((chapter, index) => mapMangaDexChapter(chapter, index));
+}
+
+async function getMangaDexEditionCatalog(seriesId) {
+  const chapters = new Map();
+  const limit = 100;
+  const maxChapters = 1000;
+  const signal = AbortSignal.timeout(15000);
+  let total = null;
+  do {
+    const offset = chapters.size;
+    const url = new URL('https://api.mangadex.org/chapter');
+    url.searchParams.set('manga', seriesId);
+    url.searchParams.set('limit', String(limit));
+    url.searchParams.set('offset', String(offset));
+    url.searchParams.set('order[createdAt]', 'asc');
+    const response = await fetchJson(url.toString(), { signal });
+    if (!Array.isArray(response?.data) || !Number.isSafeInteger(response.total) || response.total < 0
+      || response.offset !== offset || (total !== null && response.total !== total)) return { status: 'contradictory' };
+    total = response.total;
+    if (total > maxChapters) return { status: 'unavailable', reason: 'incomplete' };
+    if (response.data.length !== Math.min(limit, total - offset)) return { status: 'unavailable', reason: 'incomplete' };
+    for (const entry of response.data) {
+      const id = normalizeText(entry?.id);
+      if (!id || chapters.has(id) || entry.type !== 'chapter' || !entry.relationships?.some((relation) => (
+        relation.type === 'manga' && relation.id === seriesId
+      ))) return { status: 'contradictory' };
+      chapters.set(id, mapMangaDexChapter(entry, chapters.size));
+    }
+  } while (chapters.size < total);
+  return total ? { status: 'available', chapters: [...chapters.values()] } : { status: 'absent' };
+}
+
+async function getEditionCompleteness({ state, manga }) {
+  const gaps = manga.chapterNumbering?.gaps || [];
+  try {
+    const { link, conflict } = getEditionCatalogLink(manga);
+    if (conflict) return { status: 'contradictory', gaps };
+    if (!link) return { status: 'absent', reason: 'unlinked', gaps };
+    const sourceIdentity = JSON.stringify([link.connectorId, link.seriesId]);
+    const fallback = { status: 'unavailable', gaps, sourceLabel: link.sourceLabel, sourceIdentity };
+    if (!isSourcesAddonEnabled(state)) return { ...fallback, reason: 'disabled' };
+    const connector = resolveConnector(link.connectorId, state);
+    if (!connector || connector.availability !== 'available') return { ...fallback, reason: 'disabled' };
+    if (connector.adapterId !== 'mangadex' || isSuwayomiConnector(connector)) return { ...fallback, reason: 'unverified-source' };
+    const catalog = await getMangaDexEditionCatalog(link.seriesId);
+    if (catalog.status !== 'available') return { ...fallback, ...catalog };
+    return {
+      status: 'available',
+      sourceLabel: connector.displayName,
+      sourceIdentity,
+      ...compareChapterCatalog(manga.chapters, catalog.chapters, getEditionChapterProvenance(manga, link, catalog.chapters))
+    };
+  } catch (_error) {
+    return { status: 'unavailable', gaps };
+  }
 }
 
 async function mangadexGetPageList(chapterId) {
@@ -609,8 +670,8 @@ const ADAPTERS = {
     async getSeries({ seriesId }) {
       return mangadexGetSeries(seriesId);
     },
-    async getChapters({ seriesId }) {
-      return mangadexGetChapters(seriesId);
+    async getChapters({ seriesId, languages, signal, forUpdates }) {
+      return mangadexGetChapters(seriesId, { languages, signal, forUpdates });
     },
     async getPageList({ chapterId }) {
       return mangadexGetPageList(chapterId);
@@ -641,7 +702,10 @@ async function resolveConnectorOrThrow(state = {}, connectorId) {
 
 function listSourceConnectors(state = {}) {
   if (!isSourcesAddonEnabled(state)) return [];
-  return listConnectors(state);
+  return listConnectors(state).map(connector => ({ ...connector, capabilities: {
+    search: connector.availability === 'available', catalogue: connector.availability === 'available',
+    read: false, download: connector.availability === 'available', checkUpdates: connector.availability === 'available', tracking: false
+  } }));
 }
 
 async function searchSourceSeries({ state = {}, connectorId, query, limit = 12 }) {
@@ -687,11 +751,12 @@ async function getSourceSeries({ state = {}, connectorId, seriesId }) {
   });
 }
 
-async function getSourceChapters({ state = {}, connectorId, seriesId }) {
+async function getSourceChapters({ state = {}, connectorId, seriesId, languages, signal, forUpdates = false }) {
+  signal?.throwIfAborted();
   const connector = await resolveConnectorOrThrow(state, connectorId);
-  markRuntimeSelection({ connectorId: connector.id });
+  if (!forUpdates) markRuntimeSelection({ connectorId: connector.id });
   if (isSuwayomiConnector(connector)) {
-    const chapters = await suwayomiRuntime.fetchChapters(Number(seriesId));
+    const chapters = await suwayomiRuntime.fetchChapters(Number(seriesId), { signal });
     return chapters
       .sort((left, right) => Number(left?.sourceOrder ?? 0) - Number(right?.sourceOrder ?? 0))
       .map((chapter, index) => mapSuwayomiChapter(chapter, index));
@@ -700,7 +765,7 @@ async function getSourceChapters({ state = {}, connectorId, seriesId }) {
   return adapter.getChapters({
     connector,
     prefs: getConnectorPrefs(connector.id),
-    seriesId: normalizeText(seriesId)
+    seriesId: normalizeText(seriesId), languages, signal, forUpdates
   });
 }
 
@@ -1135,6 +1200,7 @@ module.exports = {
   getSourceChapters,
   getSeriesContextForManga,
   getSeriesChaptersForManga,
+  getEditionCompleteness,
   checkSourceUpdatesForManga,
   getSourceConnectorPrefs,
   setSourceConnectorPrefs,

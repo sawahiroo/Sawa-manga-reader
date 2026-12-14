@@ -1,5 +1,6 @@
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 const { spawnSync } = require('child_process');
 
 const suwayomiKill = require('./suwayomiKill.cjs');
@@ -64,27 +65,30 @@ async function checkDisk(targetPath) {
 
 function checkJava() {
   try {
-    const out = spawnSync('java', ['-version'], {
+    const javaHome = process.env.JAVA_HOME?.trim();
+    const candidates = [
+      process.env.SAWA_JAVA_PATH?.trim(),
+      javaHome && path.join(javaHome, 'bin', process.platform === 'win32' ? 'java.exe' : 'java'),
+    ];
+    const executable = candidates.find((candidate) => candidate && fs.existsSync(candidate)) || 'java';
+    const out = spawnSync(executable, ['-version'], {
       windowsHide: true,
       timeout: 4000,
       encoding: 'utf8',
     });
-    if (out.status === 0 || out.stderr) {
+    if (out.status === 0) {
       const text = (out.stderr || out.stdout || '').toString();
       const m = text.match(/version "(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
       const major = m ? parseInt(m[1], 10) : 0;
       if (major >= 21) return { ok: true, label: `Java ${major}+ detecte sur le systeme` };
-      return {
-        ok: 'warn',
-        label: `Java ${major} detecte - runtime bundled Java 21 utilise`,
-      };
+      if (major) return { ok: 'warn', label: `Java ${major} détecté. Java 21+ est requis pour les Sources web.` };
     }
   } catch (_err) {
     /* fallthrough */
   }
   return {
     ok: 'warn',
-    label: 'Java 21 non detecte - runtime bundled utilise',
+    label: 'Java 21+ non détecté. Les Sources web nécessitent une installation séparée de Java.',
   };
 }
 

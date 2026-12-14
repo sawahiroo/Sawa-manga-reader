@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { Fragment, memo, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import MediaAsset from '../../components/MediaAsset.jsx';
 import PreviewDisplayControls from '../../components/PreviewDisplayControls.jsx';
+import { ChapterCompleteness, ChapterNumberingNotice, ChapterVolumeHeading } from '../../components/ChapterNumbering.jsx';
 import { paginateItems } from '../../utils/paginateItems.js';
 import { normalizePreviewSize, resolvePreviewSize } from '../../utils/previewQuality.js';
 import { resolveTabOpenIntent } from './tabInteractions.js';
@@ -91,8 +92,11 @@ function ChapterTile({
       </div>
       <div className="kv-chapter-caption">
         <div>
-          <strong>{title}</strong>
-          <span>{chapter.pageCount || pages.length || 0} pages</span>
+          <button type="button" className="kv-chapter-open">
+            <strong>{title}</strong>
+            <span>{chapter.pageCount || pages.length || 0} pages</span>
+          </button>
+          <ChapterNumberingNotice numbering={chapter.numbering} />
         </div>
         <button
           type="button"
@@ -116,6 +120,8 @@ function KavitaSeriesView({
   onResume,
   onOpenChapter,
   onOpenChapterInNewTab,
+  onOpenSourceSeries,
+  editionCatalogAllowed,
   onToggleFavorite,
   onEditMetadata,
   onManageCover,
@@ -134,9 +140,12 @@ function KavitaSeriesView({
   const normalizedChapterCardSize = normalizePreviewSize(chapterCardSize);
   const chapterPreviewDimensions = resolvePreviewSize('chapter', normalizedChapterCardSize);
   const chapters = manga.chapters || [];
+  const displayed = useMemo(() => tab === 'specials'
+    ? chapters.filter((chapter) => ['prologue', 'special'].includes(chapter.numbering?.kind)) : chapters, [chapters, tab]);
+  const hasVolumes = displayed.some((chapter) => chapter.numbering?.volume != null);
   const chapterPagination = useMemo(
-    () => paginateItems(chapters, chapterPage, 60),
-    [chapterPage, chapters]
+    () => paginateItems(displayed, chapterPage, 60),
+    [chapterPage, displayed]
   );
   const pageCount = useMemo(
     () => chapters.reduce((total, chapter) => total + Number(chapter.pageCount || chapter.pages?.length || 0), 0),
@@ -150,7 +159,7 @@ function KavitaSeriesView({
   const tabs = [
     ['storyline', 'Storyline'],
     ['chapters', `Chapitres ${chapters.length}`],
-    ['specials', 'Speciaux'],
+    ['specials', 'Spéciaux'],
     ['activity', 'Activite'],
     ['details', 'Details'],
     ['annotations', `Annotations ${annotations.length}`]
@@ -251,13 +260,17 @@ function KavitaSeriesView({
 
       <nav className="kv-detail-tabs" aria-label="Sections du manga">
         {tabs.map(([id, label]) => (
-          <button key={id} type="button" className={tab === id ? 'is-active' : ''} onClick={() => setTab(id)}>{label}</button>
+          <button key={id} type="button" className={tab === id ? 'is-active' : ''} onClick={() => {
+            setTab(id);
+            setChapterPage(0);
+          }}>{label}</button>
         ))}
       </nav>
 
       <div className="kv-detail-content">
-        {tab === 'storyline' || tab === 'chapters' ? (
+        {tab === 'storyline' || tab === 'chapters' || (tab === 'specials' && displayed.length > 0) ? (
           <>
+            {tab !== 'specials' ? <ChapterCompleteness key={manga.id} manga={manga} allowCatalog={editionCatalogAllowed} onOpenSourceSeries={onOpenSourceSeries} /> : null}
             <div className="kv-preview-controls-row">
               <PreviewDisplayControls
                 compact
@@ -270,29 +283,32 @@ function KavitaSeriesView({
             </div>
             <div className="kv-chapter-grid" data-preview-size={normalizedChapterCardSize}>
               {chapterPagination.items.map((chapter, index) => (
-                <ChapterTile
-                  key={chapter.id}
-                  manga={manga}
-                  chapter={chapter}
-                  index={chapterPagination.start + index}
-                  previewDimensions={chapterPreviewDimensions}
-                  previewQuality={previewQuality}
-                  onOpen={onOpenChapter}
-                  onOpenInNewTab={onOpenChapterInNewTab}
-                  onContextMenu={onContextMenu}
-                />
+                <Fragment key={chapter.id}>
+                  {hasVolumes && (index === 0 || chapter.numbering?.volume !== chapterPagination.items[index - 1].numbering?.volume)
+                    ? <ChapterVolumeHeading volume={chapter.numbering?.volume} /> : null}
+                  <ChapterTile
+                    manga={manga}
+                    chapter={chapter}
+                    index={chapterPagination.start + index}
+                    previewDimensions={chapterPreviewDimensions}
+                    previewQuality={previewQuality}
+                    onOpen={onOpenChapter}
+                    onOpenInNewTab={onOpenChapterInNewTab}
+                    onContextMenu={onContextMenu}
+                  />
+                </Fragment>
               ))}
             {chapterPagination.totalPages > 1 ? (
               <div className="kv-chapter-pagination" aria-label="Pagination des chapitres">
                 <button type="button" disabled={chapterPagination.page === 0} onClick={() => setChapterPage((page) => Math.max(0, page - 1))}>Precedents</button>
-                <span>{chapterPagination.start + 1}-{chapterPagination.end} sur {chapters.length}</span>
+                <span>{chapterPagination.start + 1}-{chapterPagination.end} sur {displayed.length}</span>
                 <button type="button" disabled={chapterPagination.page >= chapterPagination.totalPages - 1} onClick={() => setChapterPage((page) => Math.min(chapterPagination.totalPages - 1, page + 1))}>Suivants</button>
               </div>
             ) : null}
             </div>
           </>
         ) : null}
-        {tab === 'specials' ? <div className="kv-flat-message">Les chapitres speciaux apparaitront ici lorsqu ils seront detectes.</div> : null}
+        {tab === 'specials' && displayed.length === 0 ? <div className="kv-flat-message">Aucun prologue ni chapitre spécial détecté.</div> : null}
         {tab === 'activity' ? <div className="kv-flat-message">Progression actuelle: {manga.progressPercent || 0}%.</div> : null}
         {tab === 'details' ? (
           <div className="kv-details-table">

@@ -1,6 +1,6 @@
 {
   "name": "sawa-manga-library",
-  "version": "5.0.2",
+  "version": "5.1.0",
   "description": "Bibliothèque manga locale premium — Electron + React + Vite",
   "homepage": "https://github.com/tsukihiro-nomel/Sawa-manga-reader",
   "main": "electron/main.cjs",
@@ -13,6 +13,7 @@
     "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "start": "npm run dev",
     "build:web": "vite build",
+    "build:native": "node scripts/build-native-archive.cjs",
     "typecheck": "tsc --project tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -21,12 +22,12 @@
     "test:metadata-canary": "node scripts/metadata-provider-canary.cjs",
     "start:prod": "npm run build:web && electron .",
     "preview:web": "vite preview",
-    "pack:dir": "npm run build:web && electron-builder --dir",
-    "dist:exe": "npm run build:web && electron-builder --win nsis",
-    "dist:msi": "npm run build:web && electron-builder --win msi",
-    "dist:portable": "npm run build:web && electron-builder --win portable",
-    "dist:win": "npm run build:web && electron-builder --win nsis msi",
-    "dist:linux": "npm run build:web && electron-builder --linux deb"
+    "pack:dir": "npm run build:native && npm run build:web && electron-builder --dir",
+    "dist:exe": "npm run build:native && npm run build:web && electron-builder --win nsis",
+    "dist:msi": "npm run build:native && npm run build:web && electron-builder --win msi",
+    "dist:portable": "npm run build:native && npm run build:web && electron-builder --win portable",
+    "dist:win": "npm run build:native && npm run build:web && electron-builder --win nsis msi",
+    "dist:linux": "npm run build:native && npm run build:web && electron-builder --linux deb"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -69,16 +70,25 @@
       "dist/**/*",
       "electron/**/*",
       "packages/contracts/**/*.cjs",
+      "packages/domain/**/*.cjs",
+      "packages/providers/**/*.cjs",
+      "packages/application/**/*.cjs",
+      "packages/native/archive.node",
       "package.json"
     ],
     "extraResources": [
       {
         "from": ".codex-cache/suwayomi/Suwayomi-Server.jar",
         "to": "vendor/suwayomi/Suwayomi-Server.jar"
+      },
+      {
+        "from": "packages/native/RUST-LICENSES.txt",
+        "to": "licenses/RUST-LICENSES.txt"
       }
     ],
     "asar": true,
     "asarUnpack": [
+      "packages/native/archive.node",
       "**/node_modules/sharp/**/*",
       "**/node_modules/@img/**/*"
     ],

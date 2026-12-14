@@ -49,6 +49,7 @@ function exists(p) {
 
 function stageA() {
   console.log('\n=== Stage A — silent NSIS backend ===');
+  run('npm run build:native');
   // Build the main app first (vite) so the backend has the asar to package.
   run('npm run build:web');
   const outputOption = `--config.directories.output=${BACKEND_OUTPUT}`;

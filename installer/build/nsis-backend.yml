@@ -18,6 +18,10 @@ files:
   - "dist/**/*"
   - "electron/**/*"
   - "packages/contracts/**/*.cjs"
+  - "packages/domain/**/*.cjs"
+  - "packages/providers/**/*.cjs"
+  - "packages/application/**/*.cjs"
+  - "packages/native/archive.node"
   - "package.json"
   - "!**/*.{md,map,ts,tsx}"
 
@@ -26,6 +30,13 @@ extraResources:
     to: "vendor/suwayomi/Suwayomi-Server.jar"
   - from: "build/LICENSE.txt"
     to: "LICENSE.txt"
+  - from: "packages/native/RUST-LICENSES.txt"
+    to: "licenses/RUST-LICENSES.txt"
+
+asarUnpack:
+  - "packages/native/archive.node"
+  - "**/node_modules/sharp/**/*"
+  - "**/node_modules/@img/**/*"
 
 win:
   target:

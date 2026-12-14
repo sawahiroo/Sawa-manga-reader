@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from 'react';
+import ProfileSettings from '../../components/ProfileSettings.jsx';
 import {
   Archive,
   BookMarked,
@@ -84,6 +85,7 @@ function KavitaSettingsPanel({ ui, onChange, onRequestInterfaceMode, onClose }) 
           <div><strong>Parametres</strong><span>Interface et lecture</span></div>
           <button type="button" className="kv-icon-button" onClick={onClose}><X size={18} /></button>
         </header>
+        <ProfileSettings />
         <section>
           <h3>Interface</h3>
           <div className="kv-settings-options">
@@ -179,6 +181,8 @@ function KavitaShell({ model, children }) {
     searchStatus = null,
     searchFilterOptions = {},
     settingsOpen,
+    readerInputBlocked,
+    visionAllowed,
     queueCount,
     queueOpen,
     queueDisabled,
@@ -270,7 +274,7 @@ function KavitaShell({ model, children }) {
       ? 'Lectures recentes'
       : categories.find((entry) => entry.id === selectedCategoryId)?.name || 'Bibliotheque';
   const searchResultsLabel = search ? `${mangas.length} resultat(s)` : '';
-  const visibleToolNav = TOOL_NAV.filter((item) => item.id !== 'sources' || model.webSourcesEnabled);
+  const visibleToolNav = TOOL_NAV;
   const readerState = activeView.screen === 'reader' && currentManga && currentChapter;
   const selectedCount = selectedIds?.size || 0;
   const editorManga = useMemo(
@@ -318,13 +322,20 @@ function KavitaShell({ model, children }) {
           tabs={tabs}
           activeTabId={activeTabId}
           initialPageIndex={activeView.pageIndex}
+          initialReaderState={activeView.readerState}
+          readerIntent={activeView.readerIntent}
           autoHideUI={ui.autoHideReaderUI}
           autoNextChapter={Boolean(ui.autoNextChapter)}
+          playbackSettings={ui}
+          onPlaybackSettingsChange={actions.onUpdateSettings}
+          inputBlocked={readerInputBlocked}
+          visionAllowed={visionAllowed}
           readerSettings={ui.kavitaReaderSettings || {}}
           shortcuts={ui.keyboardShortcuts || {}}
           overlayPinned={Boolean(contextMenu)}
           onExit={actions.onReaderExit}
           onOpenChapter={actions.onOpenReaderChapter}
+          onPrefetchChapterPages={actions.onPrefetchChapterPages}
           onUpdateProgress={actions.onUpdateProgress}
           onReaderSettingsChange={actions.onReaderSettingsChange}
           onAddAnnotation={actions.onAddAnnotation}
@@ -548,8 +559,16 @@ function KavitaShell({ model, children }) {
             screen={activeScreen}
             library={library}
             collections={collectionShowcase}
+            recommendations={model.recommendations}
+            showRecommendations={model.showRecommendations}
+            showReadingStatistics={model.showReadingStatistics}
+            statisticsViewKey={model.statisticsViewKey}
+            tags={model.tags}
+            smartCollectionMangas={model.smartCollectionMangas}
+            requestedCollectionId={model.requestedCollectionId}
             maintenanceIssues={maintenanceIssues}
             maintenanceStats={maintenanceStats}
+            namingLibrary={model.namingLibrary}
             identitySuggestions={identitySuggestions}
             identityBusy={identityBusy}
             workbenchMangas={workbenchMangas}
@@ -557,6 +576,9 @@ function KavitaShell({ model, children }) {
             migrationStatus={migrationStatus}
             onOpenManga={actions.onOpenManga}
             onOpenMangaInNewTab={actions.onOpenMangaInNewTab}
+            onResumeManga={actions.onResumeManga}
+            onSaveSmartCollection={actions.onSaveSmartCollection}
+            onDeleteSmartCollection={actions.onDeleteSmartCollection}
             onContextMenu={openContextMenu}
             onForceRescan={actions.onForceRescan}
             onRunDeepScan={actions.onRunDeepScan}
@@ -572,6 +594,8 @@ function KavitaShell({ model, children }) {
         {activeView.screen === 'manga' && currentManga ? (
           <KavitaSeriesView
             manga={currentManga}
+            editionCatalogAllowed={model.editionCatalogAllowed}
+            onOpenSourceSeries={actions.onOpenSourceSeries}
             annotations={annotations}
             onBack={actions.onBack}
             onResume={() => actions.onResumeManga(currentManga.id)}

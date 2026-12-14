@@ -47,6 +47,24 @@ describe('registered remote catalog images', () => {
 });
 
 describe('bounded local PDF access', () => {
+  it('discards an asynchronous archive catalogue if access was revoked before it resolved', async () => {
+    const callbacks = new Map();
+    let allowed = true;
+    let finish;
+    registerMediaHandlers({ handle: (name, handler) => callbacks.set(name, handler) }, {
+      policy: { resolve: (file) => allowed ? file : null },
+      loadState: () => ({}),
+      isPdfFile: () => false,
+      getChapterPages: () => new Promise((resolve) => { finish = resolve; })
+    });
+
+    const pending = callbacks.get('library:getChapterPages')(null, 'chapter.cbz');
+    expect(typeof finish).toBe('function');
+    allowed = false;
+    finish([{ archiveEntryName: 'page.png' }]);
+    await expect(pending).resolves.toEqual([]);
+  });
+
   it('refuses a PDF outside every configured media root', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-media-root-'));
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-media-outside-'));

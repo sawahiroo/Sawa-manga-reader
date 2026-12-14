@@ -91,7 +91,9 @@ test.describe('Sawa 4.3 reader navigation', () => {
 
     await running.page.locator('.tabsbar-new').click();
     await running.page.locator(`${running.librarySelector} [data-manga-id]`).nth(1).click();
-    await running.page.locator('.chapter-grid .chapter-card').first().click();
+    const secondChapter = running.page.locator('.chapter-grid .chapter-card').first();
+    await expect(secondChapter).toBeVisible();
+    await secondChapter.press('Enter');
     await running.page.locator('.page-preview-grid .page-thumb').first().click();
     await selectHorizonReaderMode(running.page, 'Webtoon');
     await expect.poll(() => running.page.locator('.webtoon-stage').evaluate((node) => node.scrollTop)).toBeLessThanOrEqual(2);

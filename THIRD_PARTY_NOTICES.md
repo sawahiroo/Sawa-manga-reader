@@ -8,6 +8,14 @@ Geist is distributed under the SIL Open Font License 1.1. The complete license i
 
 This project includes or integrates with third-party open-source software. Package versions are resolved by `package-lock.json` and `installer/package-lock.json`.
 
+## Native Archive Module
+
+The native archive module uses napi-rs under MIT, `rar-reader` 0.1.0 under BSD-2-Clause and `sevenz-rust2` 0.27.0 under Apache-2.0. `Cargo.lock` pins the dependency graph. Each native build collects the lockfile packages’ license and notice files. The Windows and Debian packages install them under `resources/licenses/RUST-LICENSES.txt`. The workspace Rust source keeps archive reading independent of the Node bindings.
+
+The napi-rs crates that omit their MIT text in the registry tarball use the upstream copy in `licenses/napi-rs-MIT.txt`. It matches the upstream license at Git revisions `3aec61ffbbb72d9da45dbd2a7b84dfb8aef3836b`, `7c3a64925749715400e29d51c36395a9d4ed3783` and `d9cb526c15e63ba30e06b4d169068c9854180595`.
+
+The RAR and 7-Zip command-line tools were used to generate synthetic test fixtures. The runtime reads the fixtures through the Rust libraries.
+
 ## Runtime And Application Dependencies
 
 - Electron: desktop application shell.

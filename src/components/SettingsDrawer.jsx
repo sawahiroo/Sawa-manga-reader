@@ -1,6 +1,7 @@
 ﻿import { useState } from 'react';
 import { DEFAULT_SHORTCUTS } from '../utils/shortcuts.js';
 import ShortcutRow from './ShortcutRow.jsx';
+import ProfileSettings from './ProfileSettings.jsx';
 import { MoonIcon, SparklesIcon, SunIcon, BookIcon, KeyboardIcon, HardDriveIcon, DownloadIcon, UploadIcon, RefreshIcon, ImageIcon, TrashIcon, ArchiveIcon, EyeOffIcon, LockIcon } from './Icons.jsx';
 
 const INTERFACES = [
@@ -184,6 +185,8 @@ export default function SettingsDrawer({
           </div>
           <button className="ghost-button" onClick={onClose}>Fermer</button>
         </div>
+
+        {open && <ProfileSettings />}
 
         <div className="settings-section">
           <div className="settings-section-heading">
@@ -794,8 +797,8 @@ export default function SettingsDrawer({
         <div className="settings-section">
           <div className="settings-section-heading"><h4>A propos</h4></div>
           <div className="settings-note">
-            <strong>Sawa Manga Library v5.0.2</strong><br />
-            Bibliotheque manga locale, premium, intelligente et entierement hors ligne.
+            <strong>Sawa Manga Library v{__SAWA_VERSION__}</strong><br />
+            Bibliothèque manga locale avec connecteurs et suivi en ligne facultatifs.
           </div>
         </div>
 

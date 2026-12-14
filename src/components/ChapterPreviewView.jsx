@@ -1,8 +1,9 @@
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeftIcon, LayersIcon, PlusIcon } from './Icons.jsx';
 import MediaAsset from './MediaAsset.jsx';
 import PreviewDisplayControls from './PreviewDisplayControls.jsx';
 import { normalizePreviewSize, resolvePreviewSize } from '../utils/previewQuality.js';
+import { describeArchiveError, isArchiveChapter } from '../utils/archiveMedia.js';
 
 function restoreScrollPosition(element, value) {
   if (!element) return () => {};
@@ -79,6 +80,8 @@ function ChapterPreviewView({
   onContextMenu
 }) {
   const containerRef = useRef(null);
+  const [inspection, setInspection] = useState(null);
+  const archiveInspection = inspection?.id === chapter.id ? inspection : null;
   const isLoadingPages = !Array.isArray(chapter.pages);
   const normalizedPagePreviewSize = normalizePreviewSize(pagePreviewSize);
   const pagePreviewDimensions = resolvePreviewSize('page', normalizedPagePreviewSize);
@@ -88,6 +91,17 @@ function ChapterPreviewView({
   }, [onScrollPositionChange]);
 
   useLayoutEffect(() => restoreScrollPosition(containerRef.current, initialScrollTop), [initialScrollTop, chapter.id]);
+
+  async function checkArchive() {
+    setInspection({ id: chapter.id, pending: true });
+    const result = await window.mangaAPI.inspectArchive(chapter.path)
+      .catch(() => ({ ok: false, code: 'ARCHIVE_IO' }));
+    setInspection(current => current?.id === chapter.id ? {
+      id: chapter.id,
+      message: result.ok ? `Intégrité vérifiée. ${result.checkedEntries} entrées contrôlées.`
+        : describeArchiveError({ message: result.code })
+    } : current);
+  }
 
   return (
     <section className="preview-view" ref={containerRef} onScroll={(event) => onScrollPositionChange?.(event.currentTarget.scrollTop)}>
@@ -100,6 +114,11 @@ function ChapterPreviewView({
         <div className="detail-actions-row">
           <button className="primary-button" onClick={() => onReadFrom(0, 'restart')} disabled={isLoadingPages}>Lire depuis le début</button>
           <button className="ghost-button" onClick={() => onReadFromNewTab(0, 'restart')} disabled={isLoadingPages}><PlusIcon size={16} /> Nouvel onglet</button>
+          {isArchiveChapter(chapter) && globalThis.window?.mangaAPI?.inspectArchive ? (
+            <button type="button" className="ghost-button" onClick={checkArchive} disabled={archiveInspection?.pending}>
+              Vérifier l’archive
+            </button>
+          ) : null}
           {manga.sourceWeb?.linked ? (
             <button className="ghost-button" onClick={() => onOpenSourceSeries?.(manga)}>
               <LayersIcon size={14} /> Voir les chapitres web
@@ -108,6 +127,7 @@ function ChapterPreviewView({
         </div>
       </div>
 
+      {archiveInspection ? <p role="status">{archiveInspection.pending ? 'Vérification en cours…' : archiveInspection.message}</p> : null}
       {manga.sourceWeb?.linked ? (
         <div className="preview-source-web-banner">
           <div className="preview-source-web-copy">
@@ -122,8 +142,8 @@ function ChapterPreviewView({
 
       {isLoadingPages ? (
         <div className="empty-card">
-          <h3>Préparation du chapitre…</h3>
-          <p>Les pages sont chargées à la demande pour garder l’application rapide.</p>
+          <h3>{chapter.pageError ? 'Chapitre indisponible' : 'Préparation du chapitre…'}</h3>
+          <p role="status">{chapter.pageError || 'Les pages sont chargées à la demande pour garder l’application rapide.'}</p>
         </div>
       ) : (
         <>
@@ -142,6 +162,7 @@ function ChapterPreviewView({
               <button
                 key={page.id}
                 className="page-thumb"
+                data-reader-return-page={page.index}
                 onClick={() => onReadFrom(page.index, 'exact-page')}
                 onMouseDown={middleMouseDown}
                 onAuxClick={(event) => middleAuxClick(event, () => onReadFromBackgroundTab(page.index, 'exact-page'))}

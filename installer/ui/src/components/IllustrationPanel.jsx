@@ -164,7 +164,7 @@ export function IllustrationPanel({ variant = 'welcome' }) {
           opacity: 0.85,
         }}
       >
-        Sawa Horizon · v5.0.2
+        Sawa Horizon · v{__SAWA_VERSION__}
       </div>
     </div>
   );

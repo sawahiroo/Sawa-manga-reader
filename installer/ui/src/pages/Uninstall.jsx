@@ -109,7 +109,7 @@ export function UninstallPage({ state, dispatch }) {
         header={{
           eyebrow: 'Désinstallation',
           title: 'Retirer Sawa Manga Library',
-          sub: 'v5.0.2 · Sawa Horizon',
+          sub: `v${__SAWA_VERSION__} · Sawa Horizon`,
         }}
         footer={
           <>

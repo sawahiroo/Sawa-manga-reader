@@ -3,6 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "exports": {
+    "./archive": {
+      "types": "./archive.d.cts",
+      "default": "./archive.cjs"
+    },
     "./media": {
       "types": "./media.d.cts",
       "default": "./media.cjs"

@@ -11,3 +11,4 @@ Décisions validées dans le mandat, complétées par les décisions explicites 
 - [ADR-007 · Préparer Sawa Connect](ADR-007-sawa-connect.md)
 - [ADR-008 · Monorepo modulaire](ADR-008-monorepo.md)
 - [ADR-009 · SQLite canonique et migrations non destructives](ADR-009-sqlite.md)
+- [ADR-010 · Rendu EPUB à mise en page fixe](ADR-010-epub-fixed-static.md)

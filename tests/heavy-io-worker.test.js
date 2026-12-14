@@ -132,4 +132,27 @@ describe('heavy I/O worker boundary', () => {
     expect(terminated).toBe(true);
     expect(getActiveHeavyIoWorkerCount()).toBe(0);
   });
+
+  it('discards a late result on abort and keeps the worker registered until termination', async () => {
+    let finishTermination;
+    class LateResultWorker extends EventEmitter {
+      postMessage() {
+        queueMicrotask(() => this.emit('message', { type: 'result', result: 'late result' }));
+      }
+
+      terminate() {
+        return new Promise((resolve) => { finishTermination = resolve; });
+      }
+    }
+
+    const controller = new AbortController();
+    const task = runHeavyIoTask('late-result', {}, { WorkerImpl: LateResultWorker, signal: controller.signal });
+    const rejection = expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    controller.abort();
+    await Promise.resolve();
+    expect(getActiveHeavyIoWorkerCount()).toBe(1);
+    finishTermination(1);
+    await rejection;
+    expect(getActiveHeavyIoWorkerCount()).toBe(0);
+  });
 });

@@ -57,16 +57,7 @@ for (const mode of ['horizon', 'classic', 'kavita']) {
     try {
       running = await launchSawa(profile);
       const { page, librarySelector } = running;
-      await running.application.evaluate(async ({ BrowserWindow }) => {
-        const window = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.getURL().startsWith('file:'));
-        if (window.isMaximized()) {
-          await new Promise((resolve) => {
-            window.once('unmaximize', resolve);
-            window.unmaximize();
-          });
-        }
-        window.setContentSize(1160, 780);
-      });
+      await page.setViewportSize({ width: 1160, height: 780 });
       await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([1160, 780]);
       const nav = page.locator(kavita ? '.kv-sidebar' : '.sawa-sidebar-nav-shell');
       const bar = page.locator(kavita ? '.kv-tabsbar' : '.titlebar-tabs-layout');

@@ -74,13 +74,7 @@ function normalizeInstallOptions(opts = {}, env = process.env) {
   const userInstallPath = getDefaultInstallPath('currentUser', env);
   const machineInstallPath = getDefaultInstallPath('allUsers', env);
 
-  const rawComponents = opts.components && typeof opts.components === 'object' ? opts.components : {};
   const rawShortcuts = opts.shortcuts && typeof opts.shortcuts === 'object' ? opts.shortcuts : {};
-
-  const components = {
-    assoc: normalizeBoolean(rawComponents.assoc, true),
-    ctx: normalizeBoolean(rawComponents.ctx, false),
-  };
 
   const shortcuts = {
     desktop: normalizeBoolean(rawShortcuts.desktop, true),
@@ -96,7 +90,6 @@ function normalizeInstallOptions(opts = {}, env = process.env) {
     machineInstallPath,
     libraryPath: winNormalize(opts.libraryPath || getDefaultLibraryPath(env)),
     startMenu: normalizeStartMenu(opts.startMenu),
-    components,
     shortcuts,
     noShortcuts: normalizeBoolean(opts.noShortcuts, false),
     elevate: scope === 'allUsers',
@@ -119,9 +112,6 @@ function buildBackendArgs(options) {
   if (normalized.uiBundlePath) args.push(`/UIBUNDLE=${normalized.uiBundlePath}`);
   if (normalized.libraryPath) args.push(`/LIBPATH=${normalized.libraryPath}`);
   if (normalized.startMenu) args.push(`/STARTMENU=${normalized.startMenu}`);
-
-  args.push(`/COMP_ASSOC=${boolFlag(normalized.components.assoc)}`);
-  args.push(`/COMP_CTX=${boolFlag(normalized.components.ctx)}`);
 
   args.push(`/SC_DESKTOP=${boolFlag(normalized.shortcuts.desktop)}`);
   args.push(`/SC_STARTMENU=${boolFlag(normalized.shortcuts.startMenu)}`);

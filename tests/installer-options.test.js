@@ -59,8 +59,7 @@ describe('installer install options', () => {
     expect(args).toContain('/UIBUNDLE=C:\\Temp\\sawa-ui');
     expect(args).toContain('/LIBPATH=D:\\Manga');
     expect(args).toContain('/STARTMENU=Sawa Tools');
-    expect(args).toContain('/COMP_ASSOC=1');
-    expect(args).toContain('/COMP_CTX=0');
+    expect(args.some(arg => arg.startsWith('/COMP_ASSOC=') || arg.startsWith('/COMP_CTX='))).toBe(false);
     expect(args).toContain('/SC_DESKTOP=0');
     expect(args).toContain('/SC_STARTMENU=1');
     expect(args).toContain('/SC_AUTOSTART=1');

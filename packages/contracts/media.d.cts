@@ -19,18 +19,29 @@ export interface MediaPage {
   pageNumber?: number;
 }
 
+export interface ChapterPageRequest {
+  requestId: string;
+  priority?: 'read' | 'background';
+  diagnostics?: boolean;
+}
+
 export interface DesktopMediaApi {
   openMediaSource(path: MediaPath): Promise<MediaActionResult>;
   reportMediaFailure(report: MediaFailureReport): Promise<MediaActionResult>;
-  getChapterPages(path: MediaPath): Promise<MediaPage[]>;
+  inspectArchive(path: MediaPath): Promise<{ ok: true; checkedEntries: number } | { ok: false; code: string }>;
+  getChapterPages(path: MediaPath, request?: ChapterPageRequest): Promise<MediaPage[]>;
+  cancelChapterPages(requestId: string): Promise<void>;
   readPdfData(path: MediaPath): Promise<PdfData | null>;
 }
 
 export const MEDIA_IPC: {
   readonly openSource: 'media:openSource';
   readonly reportFailure: 'media:reportFailure';
+  readonly inspectArchive: 'media:inspectArchive';
   readonly getChapterPages: 'library:getChapterPages';
+  readonly cancelChapterPages: 'library:cancelChapterPages';
   readonly readPdfData: 'library:readPdfData';
 };
 export function parseMediaPath(value: unknown): MediaPath | null;
+export function parseChapterPageRequestId(value: unknown): string | null;
 export function parseMediaFailure(value: unknown): MediaFailureReport | null;

@@ -17,6 +17,7 @@ const JOB_PRIORITY = {
   'source-import': 85,
   export: 80,
   'bulk-trash': 80,
+  organizer: 96,
   ocr: 70,
   hash: 60,
   upscale: 50,
@@ -32,6 +33,7 @@ const JOB_LANE = {
   'source-import': 'network',
   export: 'export',
   'bulk-trash': 'filesystem',
+  organizer: 'filesystem',
   ocr: 'heavy',
   hash: 'heavy',
   upscale: 'heavy'
@@ -73,6 +75,8 @@ function formatJobKind(kind) {
       return 'export';
     case 'bulk-trash':
       return 'suppression';
+    case 'organizer':
+      return 'organisation des fichiers';
     case 'source-import':
       return 'import source';
     case 'ocr':

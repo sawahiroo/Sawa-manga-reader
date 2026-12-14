@@ -40,3 +40,35 @@ La campagne avec cette cadence passe les **quatre tests**. Le scénario de reche
 | Suggestions de recherche | 15 ms |
 | Entrée en sélection | 79 ms |
 | Sélection dans le Coffre de 500 œuvres | 42 ms |
+
+## Stabilisation 5.1.0 · 13 décembre 2026
+
+La référence `12ae440` a été reconstruite dans un répertoire séparé avec Electron 30.5.1. Le candidat utilise Electron 45.7.0. Les deux campagnes se suivent sur le même poste Windows x64, avec le même scénario, le même générateur de profils et cinq cycles de démarrage. Les scénarios gardent 20 mutations, 40 recherches, 40 entrées en sélection et 500 œuvres dans le scénario de coffre. Les VM et le packaging ont partagé le poste pendant cette première comparaison.
+
+| Mesure p95 | 5.0.2 | 5.1.0 | Budget |
+| --- | ---: | ---: | ---: |
+| Démarrage avec profil neuf | 3 341 ms | 2 283 ms | 4 000 ms |
+| Démarrage sur le même profil après arrêt | 2 213 ms | 1 165 ms | 2 000 ms |
+| Mutations légères | 1 ms | 14 ms | 100 ms |
+| Suggestions de recherche | 20 ms | 16 ms | 100 ms |
+| Entrée en sélection | 77 ms | 94 ms | 100 ms |
+| Sélection dans le coffre de 500 œuvres | 50 ms | 43 ms | 100 ms |
+
+La première référence échoue sur le démarrage chaud. Le premier candidat passe les six seuils p95. Son scénario de recherche et sélection échoue sur une tâche renderer au-dessus de 50 ms. Les quatre scénarios ne rapportent aucun événement de fenêtre bloquée. [Protocole](../../tests/e2e/performance.spec.js)
+
+La seconde comparaison reprend les mêmes seuils et ajoute la durée des tâches longues au relevé. La référence échoue de nouveau sur le démarrage chaud. Le candidat réussit les quatre scénarios avec zéro tâche renderer au-dessus de 50 ms et zéro événement de fenêtre bloquée.
+
+| Mesure p95 | 5.0.2 | 5.1.0 |
+| --- | ---: | ---: |
+| Démarrage avec profil neuf | 2 384 ms | 2 771 ms |
+| Démarrage sur le même profil après arrêt | 2 094 ms | 1 332 ms |
+| Mutations légères | 1 ms | 2 ms |
+| Suggestions de recherche | 24 ms | 12 ms |
+| Entrée en sélection | 67 ms | 71 ms |
+| Sélection dans le coffre de 500 œuvres | 56 ms | 45 ms |
+
+La mesure finale est exécutée après la correction du tableau de bord et la recompilation. Les quatre scénarios réussissent, sans tâche renderer au-dessus de 50 ms ni fenêtre bloquée. Toutes les valeurs ci-dessous sont des p95.
+
+| Démarrage neuf | Démarrage chaud | Mutations | Recherche | Sélection | Sélection du coffre |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 891 ms | 1 039 ms | 12 ms | 13 ms | 78 ms | 45 ms |

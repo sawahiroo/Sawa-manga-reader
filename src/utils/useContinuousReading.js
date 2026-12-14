@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export function isWebtoonAtEnd(element) {
-  return Boolean(element?.clientHeight > 0 && element.scrollHeight - element.scrollTop - element.clientHeight <= 2);
-}
+export { isWebtoonAtEnd } from '../reader/viewport.js';
 
 export function useContinuousReading({ enabled, nextChapterId, lastPage, atEnd, verifyEnd, onAdvance }) {
   const [readyPage, setReadyPage] = useState(null);

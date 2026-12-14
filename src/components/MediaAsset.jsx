@@ -274,6 +274,8 @@ function PdfCanvasAsset({
   return (
     <canvas
       ref={canvasRef}
+      role={alt ? 'img' : undefined}
+      aria-hidden={!alt || undefined}
       className={`pdf-canvas-asset ${className}`.trim()}
       style={style}
       aria-label={alt}

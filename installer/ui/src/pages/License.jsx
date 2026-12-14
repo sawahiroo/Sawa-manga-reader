@@ -39,7 +39,7 @@ const FALLBACK_EULA = (
       est fourni « en l'état », sans garantie d'aucune sorte.
     </p>
     <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-      — Version 5.0.2 · Sawa Horizon
+      — Version {__SAWA_VERSION__} · Sawa Horizon
     </p>
   </>
 );

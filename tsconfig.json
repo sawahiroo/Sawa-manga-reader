@@ -8,6 +8,7 @@
   "include": [
     "electron/ipc/**/*.cjs",
     "electron/ipc/**/*.cts",
+    "electron/services/archiveEngine.cjs",
     "packages/contracts/*.cts",
     "packages/contracts/*.cjs"
   ]
