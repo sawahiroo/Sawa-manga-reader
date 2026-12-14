@@ -1,0 +1,490 @@
+# =============================================================================
+# SAWA MANGA READER
+# Git Attributes Configuration
+# Maintained by Sawahiro
+#
+# Cross-platform · Windows & Linux
+# Electron · React · TypeScript · Rust · Python · SQLite · ONNX
+# =============================================================================
+
+
+# =============================================================================
+# 01. DEFAULT BEHAVIOUR
+# =============================================================================
+
+# Automatically detect text files and normalize line endings
+* text=auto eol=lf
+
+
+# =============================================================================
+# 02. GIT & PROJECT CONFIGURATION
+# =============================================================================
+
+.gitattributes      text eol=lf
+.gitignore          text eol=lf
+.gitmodules         text eol=lf
+.editorconfig       text eol=lf
+.npmrc              text eol=lf
+.prettierrc         text eol=lf
+.eslintrc           text eol=lf
+
+.env.example        text eol=lf
+.env.template       text eol=lf
+
+*.json              text eol=lf
+*.jsonc             text eol=lf
+*.json5             text eol=lf
+*.yaml              text eol=lf
+*.yml               text eol=lf
+*.toml              text eol=lf
+*.ini               text eol=lf
+*.conf              text eol=lf
+*.config            text eol=lf
+*.properties        text eol=lf
+*.lock              text eol=lf
+
+
+# =============================================================================
+# 03. JAVASCRIPT / TYPESCRIPT / ELECTRON
+# =============================================================================
+
+*.js                text eol=lf
+*.jsx               text eol=lf
+*.mjs               text eol=lf
+*.cjs               text eol=lf
+
+*.ts                text eol=lf
+*.tsx               text eol=lf
+*.mts               text eol=lf
+*.cts               text eol=lf
+
+*.d.ts              text eol=lf
+*.d.mts             text eol=lf
+*.d.cts             text eol=lf
+
+*.map               text eol=lf
+
+package.json        text eol=lf
+package-lock.json   text eol=lf
+pnpm-lock.yaml      text eol=lf
+pnpm-workspace.yaml text eol=lf
+yarn.lock           text eol=lf
+
+
+# =============================================================================
+# 04. WEB / FRONTEND / USER INTERFACE
+# =============================================================================
+
+*.html              text eol=lf diff=html
+*.htm               text eol=lf diff=html
+*.css               text eol=lf diff=css
+*.scss              text eol=lf
+*.sass              text eol=lf
+*.less              text eol=lf
+
+*.xml               text eol=lf
+*.xhtml             text eol=lf
+*.svg               text eol=lf
+
+*.webmanifest       text eol=lf
+*.vue               text eol=lf
+
+
+# =============================================================================
+# 05. RUST / SAWA NATIVE CORE
+# =============================================================================
+
+*.rs                text eol=lf diff=rust
+Cargo.toml          text eol=lf
+Cargo.lock          text eol=lf
+rust-toolchain      text eol=lf
+rust-toolchain.toml text eol=lf
+rustfmt.toml        text eol=lf
+.cargo/config.toml  text eol=lf
+
+*.rlib              binary
+*.rmeta             binary
+
+
+# =============================================================================
+# 06. PYTHON / SAWA VISION
+# =============================================================================
+
+*.py                text eol=lf diff=python
+*.pyi               text eol=lf diff=python
+*.pyx               text eol=lf
+*.ipynb             text eol=lf
+
+requirements*.txt   text eol=lf
+pyproject.toml      text eol=lf
+Pipfile             text eol=lf
+Pipfile.lock        text eol=lf
+poetry.lock         text eol=lf
+uv.lock             text eol=lf
+
+*.pyc               binary
+*.pyo               binary
+*.pyd               binary
+*.whl               binary
+
+
+# =============================================================================
+# 07. JAVA / SUWAYOMI / JVM
+# =============================================================================
+
+*.java              text eol=lf diff=java
+*.kt                text eol=lf
+*.kts               text eol=lf
+*.gradle            text eol=lf
+
+*.jar               binary
+*.war               binary
+*.class             binary
+*.jmod              binary
+*.apk               binary
+
+
+# =============================================================================
+# 08. C / C++ / NATIVE DEPENDENCIES
+# =============================================================================
+
+*.c                 text eol=lf diff=cpp
+*.h                 text eol=lf diff=cpp
+*.cpp               text eol=lf diff=cpp
+*.hpp               text eol=lf diff=cpp
+*.cc                text eol=lf diff=cpp
+*.cxx               text eol=lf diff=cpp
+
+CMakeLists.txt      text eol=lf
+*.cmake             text eol=lf
+Makefile            text eol=lf
+
+
+# =============================================================================
+# 09. SHELL / AUTOMATION / INSTALLATION SCRIPTS
+# =============================================================================
+
+# Linux and Unix scripts must use LF
+*.sh                text eol=lf
+*.bash              text eol=lf
+*.zsh               text eol=lf
+*.fish              text eol=lf
+
+# PowerShell works with LF on Windows and Linux
+*.ps1               text eol=lf
+*.psm1              text eol=lf
+*.psd1              text eol=lf
+
+# Windows command scripts
+*.bat               text eol=crlf
+*.cmd               text eol=crlf
+
+# Windows installer configuration
+*.nsi               text eol=crlf
+*.nsh               text eol=crlf
+*.iss               text eol=crlf
+*.wxs               text eol=lf
+*.wxi               text eol=lf
+
+# Linux packaging
+*.desktop           text eol=lf
+*.service           text eol=lf
+*.rules             text eol=lf
+postinst            text eol=lf
+preinst             text eol=lf
+postrm              text eol=lf
+prerm               text eol=lf
+
+# Windows Registry files may use UTF-16
+*.reg               binary
+
+
+# =============================================================================
+# 10. SQLITE / DATA / MIGRATIONS
+# =============================================================================
+
+*.sql               text eol=lf
+*.csv               text eol=lf
+*.tsv               text eol=lf
+*.jsonl             text eol=lf
+*.ndjson            text eol=lf
+
+*.db                binary
+*.db3               binary
+*.sqlite            binary
+*.sqlite3           binary
+
+*.db-wal            binary
+*.db-shm            binary
+*.sqlite-wal        binary
+*.sqlite-shm        binary
+*.sqlite3-wal       binary
+*.sqlite3-shm       binary
+
+
+# =============================================================================
+# 11. DOCUMENTATION / ROADMAP / README
+# =============================================================================
+
+*.md                text eol=lf diff=markdown
+*.markdown          text eol=lf diff=markdown
+*.mdx               text eol=lf
+*.txt               text eol=lf
+*.rst               text eol=lf
+*.adoc              text eol=lf
+*.tex               text eol=lf
+
+*.mmd               text eol=lf
+*.mermaid           text eol=lf
+*.puml              text eol=lf
+*.plantuml          text eol=lf
+
+README*             text eol=lf
+AGENTS.md           text eol=lf
+CHANGELOG*          text eol=lf
+CONTRIBUTING*       text eol=lf
+LICENSE*            text eol=lf
+NOTICE*             text eol=lf
+
+*.pdf               binary
+*.doc               binary
+*.docx              binary
+*.odt               binary
+*.ppt               binary
+*.pptx              binary
+*.xls               binary
+*.xlsx              binary
+
+
+# =============================================================================
+# 12. IMAGES / SCREENSHOTS / VISUAL ASSETS
+# =============================================================================
+
+*.png               binary
+*.jpg               binary
+*.jpeg              binary
+*.jpe               binary
+*.jfif              binary
+*.webp              binary
+*.avif              binary
+*.heic              binary
+*.heif              binary
+*.gif               binary
+*.bmp               binary
+*.tif               binary
+*.tiff              binary
+*.ico               binary
+*.icns              binary
+
+*.psd               binary
+*.psb               binary
+*.ai                binary
+*.afdesign          binary
+*.afphoto           binary
+*.clip              binary
+*.kra               binary
+*.xcf               binary
+
+*.exr               binary
+*.hdr               binary
+
+
+# =============================================================================
+# 13. FONTS / TYPOGRAPHY
+# =============================================================================
+
+*.ttf               binary
+*.otf               binary
+*.woff              binary
+*.woff2             binary
+*.eot               binary
+
+
+# =============================================================================
+# 14. MANGA / COMICS / EBOOKS / ARCHIVES
+# =============================================================================
+
+*.cbz               binary
+*.cbr               binary
+*.cb7               binary
+*.cbt               binary
+*.cba               binary
+
+*.zip               binary
+*.rar               binary
+*.7z                binary
+*.tar               binary
+*.gz                binary
+*.tgz               binary
+*.xz                binary
+*.bz2               binary
+*.zst               binary
+
+*.epub              binary
+*.mobi              binary
+*.azw               binary
+*.azw3              binary
+
+# Sawa backup packages
+*.sawa              binary
+
+
+# =============================================================================
+# 15. ONNX / MACHINE LEARNING / SAWA VISION
+# =============================================================================
+
+*.onnx              binary
+*.onnx_data         binary
+*.ort               binary
+*.tflite            binary
+
+*.pt                binary
+*.pth               binary
+*.ckpt              binary
+*.safetensors       binary
+*.h5                binary
+*.hdf5              binary
+
+*.npy               binary
+*.npz               binary
+*.pkl               binary
+*.pickle            binary
+
+*.pb                binary
+*.bin               binary
+
+
+# =============================================================================
+# 16. COMPILED BINARIES / NATIVE MODULES
+# =============================================================================
+
+*.exe               binary
+*.dll               binary
+*.so                binary
+*.so.*              binary
+*.dylib             binary
+*.node              binary
+
+*.lib               binary
+*.a                 binary
+*.o                 binary
+*.obj               binary
+*.pdb               binary
+*.wasm              binary
+
+*.asar              binary
+*.msi               binary
+*.msix              binary
+*.deb               binary
+*.rpm               binary
+*.AppImage          binary
+*.appimage          binary
+*.dmg               binary
+*.pkg               binary
+
+
+# =============================================================================
+# 17. AUDIO / VIDEO / MEDIA
+# =============================================================================
+
+*.mp3               binary
+*.wav               binary
+*.ogg               binary
+*.flac              binary
+*.aac               binary
+*.m4a               binary
+*.opus              binary
+
+*.mp4               binary
+*.mkv               binary
+*.mov               binary
+*.avi               binary
+*.webm              binary
+*.m4v               binary
+
+*.srt               text eol=lf
+*.vtt               text eol=lf
+*.ass               text eol=lf
+
+
+# =============================================================================
+# 18. SECURITY / CERTIFICATES
+# =============================================================================
+
+*.crt               binary
+*.cer               binary
+*.der               binary
+*.pfx               binary
+*.p12               binary
+*.pem               text eol=lf
+
+# IMPORTANT:
+# Private keys and credentials must be excluded through .gitignore.
+# Git attributes do not prevent sensitive files from being committed.
+
+
+# =============================================================================
+# 19. GITHUB LINGUIST CLASSIFICATION
+# =============================================================================
+
+# Documentation
+docs/**             linguist-documentation
+*.md                linguist-documentation
+*.markdown          linguist-documentation
+
+# SVG assets should not distort repository language statistics
+*.svg               linguist-detectable=false
+
+# Generated outputs
+/dist/**            linguist-generated=true
+/dist-electron/**   linguist-generated=true
+/release/**         linguist-generated=true
+/release-backend/** linguist-generated=true
+/release-installer/** linguist-generated=true
+
+# Rust generated outputs
+**/target/**        linguist-generated=true
+
+# Python / Vision generated outputs
+/intelligence/generated/** linguist-generated=true
+
+# Generated source maps
+*.map               linguist-generated=true
+
+# Dependency lock files
+package-lock.json   linguist-generated=true
+pnpm-lock.yaml      linguist-generated=true
+yarn.lock           linguist-generated=true
+Cargo.lock          linguist-generated=true
+poetry.lock         linguist-generated=true
+uv.lock             linguist-generated=true
+
+# Third-party dependencies and runtimes
+**/node_modules/**  linguist-vendored=true
+/vendor/**          linguist-vendored=true
+/.codex-cache/**    linguist-vendored=true
+
+
+# =============================================================================
+# 20. GIT LFS — OPTIONAL
+# =============================================================================
+
+# Git LFS is intentionally disabled by default.
+#
+# Only enable it for specific large resources that genuinely need
+# to be versioned and whose redistribution is authorized.
+#
+# Example:
+#
+# resources/models/large-model.onnx filter=lfs diff=lfs merge=lfs -text
+#
+# Do not automatically track all ONNX, JAR, archive or executable files.
+#
+# Installers belong in GitHub Releases.
+# Build outputs, caches and generated corpora should remain ignored.
+# Suwayomi should be retrieved through a reproducible build process.
+
+
+# =============================================================================
+# END OF SAWA GIT ATTRIBUTES
+# =============================================================================
