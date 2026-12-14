@@ -94,6 +94,7 @@ function KavitaChapterView({
           <button
             key={page.id}
             type="button"
+            data-reader-return-page={page.index}
             onClick={(event) => {
               const intent = resolveTabOpenIntent(event, false);
               if (intent === 'current') onReadFrom?.(page.index);

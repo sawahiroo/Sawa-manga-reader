@@ -20,12 +20,12 @@ const ITEMS = [
   {
     key: 'disk',
     name: 'Espace disque disponible',
-    detail: 'Sawa + Suwayomi-Server.jar ≈ 1,82 Go',
+    detail: 'Espace nécessaire à la préparation et à l’installation des fichiers',
   },
   {
     key: 'java',
     name: 'Runtime Java (Sources web)',
-    detail: 'Java 21+ · ou JRE bundled · ou $SAWA_JAVA_PATH',
+    detail: 'Java 21+ installé séparément pour les Sources web',
   },
   {
     key: 'proc',
@@ -252,11 +252,10 @@ export function PrereqPage({ state, dispatch }) {
         </div>
 
         {allDone && scan.results.java && scan.results.java.ok === 'warn' && (
-          <Notice kind="warn" title="Runtime Java bundled requis">
-            Java 21+ n'est pas détecté sur le système. Le JRE bundled
-            (vendor/suwayomi) sera installé — cela ajoute ≈ 180&nbsp;Mo. Vous
-            pouvez définir <span className="mono">SAWA_JAVA_PATH</span> plus
-            tard.
+          <Notice kind="warn" title="Java requis pour les Sources web">
+            Vous pouvez installer Sawa maintenant et lire vos fichiers locaux. Installez
+            Java&nbsp;21 ou plus avant d’utiliser les Sources web. Si nécessaire, indiquez le
+            chemin de l’exécutable dans <span className="mono">SAWA_JAVA_PATH</span>.
           </Notice>
         )}
       </InstallerShell>

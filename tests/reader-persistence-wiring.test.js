@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 describe('reader persistence wiring', () => {
   it('routes Sawa progress and deferred Kavita failures through recoverable owners', () => {
     const app = fs.readFileSync(path.join(process.cwd(), 'src/App.jsx'), 'utf8');
-    const store = fs.readFileSync(path.join(process.cwd(), 'src/interfaces/kavita/readerSessionStore.js'), 'utf8');
+    const store = fs.readFileSync(path.join(process.cwd(), 'src/reader/sessionStore.js'), 'utf8');
 
     expect(app).toContain('createOptimisticMutationManager');
     expect(app).toContain('key: `progress:${progressPayload.chapterId}`');

@@ -143,6 +143,7 @@ function initializeSchema(db) {
       text_body TEXT,
       updated_at TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_ocr_pages_location_ref ON ocr_pages(item_location_id, page_ref, updated_at DESC);
 
     CREATE TABLE IF NOT EXISTS visual_hashes (
       id TEXT PRIMARY KEY,
@@ -228,7 +229,7 @@ function buildSearchDocuments(library, options = {}) {
       .join('\n');
 
     documents.push({
-      id: `manga:${manga.contentId || manga.locationId || manga.id}`,
+      id: `manga:${manga.locationId || manga.id || manga.contentId}`,
       itemContentId: manga.contentId || null,
       itemLocationId: manga.locationId || manga.id || null,
       docType: 'manga',
@@ -238,7 +239,7 @@ function buildSearchDocuments(library, options = {}) {
 
     for (const chapter of manga.chapters || []) {
       documents.push({
-        id: `chapter:${chapter.contentId || chapter.locationId || chapter.id}`,
+        id: `chapter:${chapter.locationId || chapter.id || chapter.contentId}`,
         itemContentId: chapter.contentId || null,
         itemLocationId: chapter.locationId || chapter.id || null,
         docType: 'chapter',
@@ -304,14 +305,20 @@ function replaceSearchDocuments(baseDocuments = [], preservedDocuments = []) {
 
 function listStoredOcrSearchDocuments() {
   if (!hasNativeStore()) {
-    return memoryStore.searchDocuments.filter((doc) => doc.docType === 'ocr');
+    return [...memoryStore.ocrPages.values()].map((page) => ({
+      id: `ocr:${page.id}`, itemContentId: page.itemContentId, itemLocationId: page.itemLocationId,
+      docType: 'ocr', title: page.title, body: page.textBody, updatedAt: page.updatedAt
+    }));
   }
 
   const db = getDatabase();
   return db.prepare(`
-    SELECT id, item_content_id, item_location_id, doc_type, title, body, updated_at
-    FROM search_documents
-    WHERE doc_type = 'ocr'
+    SELECT 'ocr:' || pages.id AS id,
+           pages.item_content_id, pages.item_location_id, 'ocr' AS doc_type,
+           coalesce(documents.title, 'OCR local') AS title,
+           pages.text_body AS body, pages.updated_at
+    FROM ocr_pages AS pages
+    LEFT JOIN search_documents AS documents ON documents.id = 'ocr:' || pages.id
   `).all().map((row) => ({
     id: row.id,
     itemContentId: row.item_content_id,
@@ -331,7 +338,7 @@ function syncLibrarySnapshotInner(library, options = {}) {
 
   if (!hasNativeStore()) {
     memoryStore.snapshot = snapshot;
-    const preservedOcrDocs = memoryStore.searchDocuments.filter((doc) => doc.docType === 'ocr');
+    const preservedOcrDocs = listStoredOcrSearchDocuments();
     memoryStore.searchDocuments = [
       ...buildSearchDocuments(library, options).map((doc) => ({ ...doc, updatedAt: snapshot.updatedAt })),
       ...preservedOcrDocs
@@ -382,10 +389,10 @@ function syncLibrarySnapshotInner(library, options = {}) {
         JSON.stringify(row.payload)
       );
     }
+    replaceSearchDocuments(documents, preservedOcrDocs);
   });
 
   writeSnapshot();
-  replaceSearchDocuments(documents, preservedOcrDocs);
   return {
     ok: true,
     backend: 'sqlite',
@@ -469,10 +476,10 @@ function patchLibrarySnapshotInner(library, options = {}) {
       ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, payload_json = excluded.payload_json
     `).run(snapshot.updatedAt, JSON.stringify(snapshot.library));
     upsertLibraryRows(db, rows, snapshot.updatedAt);
+    for (const doc of documents) upsertSearchDocument(doc);
   });
 
   writePatch();
-  for (const doc of documents) upsertSearchDocument(doc);
   return {
     ok: true,
     mode: 'patch',
@@ -750,13 +757,15 @@ function markRunningJobsInterrupted() {
   const jobs = listJobs();
   const interrupted = [];
   for (const job of jobs) {
-    if (job.status !== 'running') continue;
+    if (job.status !== 'running' && job.status !== 'cancel_requested') continue;
+    const cancelled = job.status === 'cancel_requested';
     const next = upsertJob({
       ...job,
       status: 'interrupted',
       updatedAt: nowIso(),
       endedAt: nowIso(),
-      lastError: 'Interrupted during previous shutdown'
+      requeueable: cancelled ? false : job.requeueable,
+      lastError: cancelled ? 'Cancelled by user' : 'Interrupted during previous shutdown'
     });
     interrupted.push(next);
   }
@@ -851,6 +860,22 @@ function listOcrPages(itemReference = null) {
     textBody: row.text_body,
     updatedAt: row.updated_at
   }));
+}
+
+function getOcrPageText(locationId, pageRef) {
+  if (!locationId || !pageRef) return null;
+  if (!hasNativeStore()) {
+    const newest = [...memoryStore.ocrPages.values()]
+      .filter(entry => entry.itemLocationId === locationId && entry.pageRef === pageRef)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    return newest?.textBody || null;
+  }
+  const row = getDatabase().prepare(`
+    SELECT text_body FROM ocr_pages
+    WHERE item_location_id = ? AND page_ref = ?
+    ORDER BY updated_at DESC, id LIMIT 1
+  `).get(locationId, pageRef);
+  return row?.text_body || null;
 }
 
 function countOcrPages(itemReference = null) {
@@ -1041,6 +1066,7 @@ module.exports = {
   markRunningJobsInterrupted,
   upsertOcrPage,
   listOcrPages,
+  getOcrPageText,
   countOcrPages,
   clearOcrData,
   upsertVisualHash,

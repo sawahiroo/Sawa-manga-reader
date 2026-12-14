@@ -1,18 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { expect, test } from '@playwright/test';
 import {
   createIsolatedProfile,
   fixtureLibraryRoot,
   launchSawa,
+  readFixtureState,
   removeIsolatedProfile
 } from './electronFixture.js';
+
+const require = createRequire(import.meta.url);
+const { scanLibrary } = require('../../electron/services/libraryScanner.cjs');
 
 test('an Explorer folder move keeps the category identity and all mapped data', async () => {
   test.setTimeout(90_000);
   const profile = createIsolatedProfile({ interfaceMode: 'sawa', mangaCount: 12, vaultUnlocked: true, vaultMangaCount: 2 });
   let running = null;
   try {
+    // A profile may have a current scan index before its derived database exists.
+    const seed = readFixtureState(profile);
+    seed.scanIndex = scanLibrary(seed).scanIndex;
+    fs.writeFileSync(path.join(profile, 'state.json'), JSON.stringify(seed));
     running = await launchSawa(profile);
     await running.page.waitForTimeout(2200);
     const before = await running.page.evaluate(() => window.mangaAPI.bootstrap());

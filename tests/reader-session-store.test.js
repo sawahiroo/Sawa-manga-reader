@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createReaderSessionStore } from '../src/interfaces/kavita/readerSessionStore.js';
+import { createReaderSessionStore } from '../src/reader/sessionStore.js';
 
 describe('ReaderSessionStore', () => {
   beforeEach(() => vi.useFakeTimers());

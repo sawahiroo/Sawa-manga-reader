@@ -31,7 +31,7 @@ const SIDEBAR_SECTIONS = [
   { id: 'collections', label: 'Collections', icon: ({ active }) => <LayersIcon size={18} active={active} /> },
   { id: 'maintenance', label: 'Entretien', icon: ({ active }) => <AlertIcon size={18} active={active} /> },
   { id: 'workbench', label: 'Atelier', icon: ({ active }) => <SparklesIcon size={18} active={active} /> },
-  { id: 'sources', label: 'Sources web', icon: ({ active }) => <DownloadIcon size={18} active={active} />, addon: 'sources' },
+  { id: 'sources', label: 'Sources', icon: ({ active }) => <DownloadIcon size={18} active={active} />, addon: 'sources' },
   { id: 'vault', label: 'Coffre', icon: ({ active }) => <ArchiveIcon size={18} active={active} /> },
   { id: 'favorites', label: 'Favoris', icon: ({ active }) => <HeartIcon size={18} filled={active} /> },
   { id: 'recents', label: 'Recents', icon: ({ active }) => <ClockIcon size={18} active={active} /> }

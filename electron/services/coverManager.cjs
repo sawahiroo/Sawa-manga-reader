@@ -40,7 +40,7 @@ function normalizeCoverVariant(value) {
     id,
     hash: String(value.hash || '').trim() || null,
     path: filePath,
-    fileName: path.basename(String(value.fileName || path.basename(filePath)).trim()),
+    fileName: path.win32.basename(String(value.fileName || filePath).trim()),
     kind: ['managed', 'legacy-custom', 'legacy-online'].includes(value.kind) ? value.kind : 'managed',
     label: String(value.label || '').trim() || 'Couverture locale',
     createdAt: value.createdAt || null

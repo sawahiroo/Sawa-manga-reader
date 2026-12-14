@@ -2,16 +2,22 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
-const { Readable } = require('stream');
+const { Readable, Transform } = require('stream');
+const { pipeline } = require('node:stream/promises');
 const yauzl = require('yauzl');
 const { XMLParser } = require('fast-xml-parser');
 const { getCbzCacheDir } = require('./storage.cjs');
+const { archiveFormat } = require('./archiveTypes.cjs');
 
 const IMAGE_EXTENSIONS = new Set([
   '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif', '.jfif', '.svg', '.tif', '.tiff'
 ]);
 const CBZ_EXTENSIONS = new Set(['.cbz']);
 const COMIC_INFO_NAMES = new Set(['comicinfo.xml']);
+const COMIC_INFO_MAX_BYTES = 4 * 1024 * 1024;
+const CBZ_PAGE_MAX_BYTES = 96 * 1024 * 1024;
+const ZIP_CENTRAL_DIRECTORY_MAX_BYTES = 32 * 1024 * 1024;
+const ZIP_ENTRY_LIMIT = 16_384;
 const CBZ_CACHE_MAX_BYTES = 256 * 1024 * 1024;
 const xmlParser = new XMLParser({ ignoreAttributes: false, trimValues: true, parseTagValue: false });
 
@@ -63,7 +69,10 @@ async function collectZipEntries(cbzPath) {
 }
 
 async function listCbzImageEntries(cbzPath) {
-  const entries = await collectZipEntries(cbzPath);
+  return selectArchiveImageEntries(await collectZipEntries(cbzPath));
+}
+
+function selectArchiveImageEntries(entries) {
   return entries
     .filter((entry) => !/\/$/.test(entry.fileName || ''))
     .map((entry) => ({
@@ -75,7 +84,7 @@ async function listCbzImageEntries(cbzPath) {
     .sort((a, b) => naturalCompare(a.fileName, b.fileName));
 }
 
-async function readZipEntryBuffer(cbzPath, entryName) {
+async function readZipEntryBuffer(cbzPath, entryName, { maxBytes = Infinity } = {}) {
   const normalizedEntryName = normalizeEntryName(entryName);
   return withZipFile(cbzPath, (zipFile) => new Promise((resolve, reject) => {
     let settled = false;
@@ -92,18 +101,30 @@ async function readZipEntryBuffer(cbzPath, entryName) {
         zipFile.readEntry();
         return;
       }
+      if (entry.compressedSize > maxBytes || entry.uncompressedSize > maxBytes) {
+        fail(new Error('Archive entry exceeds the read limit.'));
+        return;
+      }
       zipFile.openReadStream(entry, (streamError, stream) => {
         if (streamError) {
           fail(streamError);
           return;
         }
         const chunks = [];
-        stream.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+        let totalBytes = 0;
+        stream.on('data', (chunk) => {
+          totalBytes += chunk.length;
+          if (totalBytes > maxBytes) {
+            stream.destroy(new Error('Archive entry exceeds the read limit.'));
+            return;
+          }
+          chunks.push(chunk);
+        });
         stream.once('error', fail);
         stream.once('end', () => {
           if (settled) return;
           settled = true;
-          resolve(Buffer.concat(chunks));
+          resolve(Buffer.concat(chunks, totalBytes));
         });
       });
     });
@@ -125,17 +146,11 @@ function getArchiveVersionToken(cbzPath) {
   }
 }
 
-function cacheKeyForEntry(cbzPath, entryName) {
-  const versionToken = getArchiveVersionToken(cbzPath);
+function cacheKeyForEntry(cbzPath, entryName, versionToken) {
   return crypto
     .createHash('sha1')
     .update(`${cbzPath}::${entryName}::${versionToken}`)
     .digest('hex');
-}
-
-function getCachedEntryPath(cbzPath, entryName) {
-  const ext = path.extname(String(entryName || '')).toLowerCase() || '.img';
-  return path.join(getCbzCacheDir(), `${cacheKeyForEntry(cbzPath, entryName)}${ext}`);
 }
 
 function touchFile(filePath) {
@@ -147,11 +162,11 @@ function touchFile(filePath) {
   }
 }
 
-function enforceCbzCacheLimit(maxBytes = CBZ_CACHE_MAX_BYTES) {
-  const cacheDir = getCbzCacheDir();
+function enforceCbzCacheLimit(cacheDir, keepPath) {
   let entries = [];
   try {
     entries = fs.readdirSync(cacheDir)
+      .filter((name) => !name.endsWith('.tmp'))
       .map((fileName) => {
         const fullPath = path.join(cacheDir, fileName);
         try {
@@ -170,8 +185,9 @@ function enforceCbzCacheLimit(maxBytes = CBZ_CACHE_MAX_BYTES) {
   }
 
   let totalBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
-  while (totalBytes > maxBytes && entries.length > 0) {
-    const oldest = entries.shift();
+  for (const oldest of entries) {
+    if (totalBytes <= CBZ_CACHE_MAX_BYTES) break;
+    if (oldest.path === keepPath) continue;
     try {
       fs.unlinkSync(oldest.path);
       totalBytes -= oldest.size;
@@ -181,18 +197,107 @@ function enforceCbzCacheLimit(maxBytes = CBZ_CACHE_MAX_BYTES) {
   }
 }
 
-async function ensureCbzEntryCached(cbzPath, entryName) {
-  const cachedPath = getCachedEntryPath(cbzPath, entryName);
-  if (fs.existsSync(cachedPath)) {
+function archiveLimitError() {
+  return Object.assign(new Error('Archive exceeds the read limit.'), { code: 'ARCHIVE_LIMIT' });
+}
+
+function openPageStream(zipFile, entryName, signal) {
+  signal.throwIfAborted();
+  if (zipFile.entryCount > ZIP_ENTRY_LIMIT) throw archiveLimitError();
+  return new Promise((resolve, reject) => {
+    let directoryBytes = 0;
+    const abort = () => finish(reject, signal.reason);
+    const fail = (error) => finish(reject, error);
+    const missing = () => fail(new Error('Archive page not found.'));
+    function finish(callback, value) {
+      signal.removeEventListener('abort', abort);
+      zipFile.removeListener('entry', onEntry);
+      zipFile.removeListener('end', missing);
+      // Keep the error listener for any pending reads while the ZIP is closing.
+      callback(value);
+    }
+
+    function onEntry(entry) {
+      directoryBytes += 46 + entry.fileNameLength + entry.extraFieldLength + entry.fileCommentLength;
+      if (directoryBytes > ZIP_CENTRAL_DIRECTORY_MAX_BYTES) return fail(archiveLimitError());
+      if (normalizeEntryName(entry.fileName) !== entryName) return zipFile.readEntry();
+      if (entry.compressedSize > CBZ_PAGE_MAX_BYTES || entry.uncompressedSize > CBZ_PAGE_MAX_BYTES) {
+        return fail(archiveLimitError());
+      }
+      zipFile.openReadStream(entry, (error, stream) => {
+        if (error) return fail(error);
+        if (signal.aborted) {
+          stream.destroy();
+          return abort();
+        }
+        finish(resolve, stream);
+      });
+    }
+
+    signal.addEventListener('abort', abort, { once: true });
+    zipFile.once('error', fail);
+    zipFile.once('end', missing);
+    zipFile.on('entry', onEntry);
+    zipFile.readEntry();
+  });
+}
+
+async function extractZipPage(archivePath, entryName, scratchPath, signal) {
+  return withZipFile(archivePath, async (zipFile) => {
+    const input = await openPageStream(zipFile, normalizeEntryName(entryName), signal);
+    let totalBytes = 0;
+    const cap = new Transform({
+      transform(chunk, _encoding, done) {
+        totalBytes += chunk.length;
+        if (totalBytes > CBZ_PAGE_MAX_BYTES) done(archiveLimitError());
+        else done(null, chunk);
+      }
+    });
+    await pipeline(input, cap, fs.createWriteStream(scratchPath, { flags: 'wx', mode: 0o600 }), { signal });
+  });
+}
+
+async function materializeArchivePage(archivePath, entryName, { cacheDir, scratchPath, signal }) {
+  signal.throwIfAborted();
+  const format = archiveFormat(archivePath);
+  if (!format || (format !== 'epub' && !isImageEntry(entryName))) {
+    throw Object.assign(new Error('Unsupported archive page type.'), { code: 'ARCHIVE_UNSUPPORTED' });
+  }
+  const versionToken = getArchiveVersionToken(archivePath);
+  const ext = format === 'epub' ? '.png' : path.extname(entryName).toLowerCase();
+  const cachedPath = path.join(cacheDir, `${cacheKeyForEntry(archivePath, entryName, versionToken)}${ext}`);
+  const cached = fs.lstatSync(cachedPath, { throwIfNoEntry: false });
+  if (cached?.isFile() && cached.size <= CBZ_PAGE_MAX_BYTES) {
     touchFile(cachedPath);
     return cachedPath;
   }
 
-  const buffer = await readZipEntryBuffer(cbzPath, entryName);
-  fs.writeFileSync(cachedPath, buffer);
-  touchFile(cachedPath);
-  enforceCbzCacheLimit();
-  return cachedPath;
+  try {
+    if (format === 'zip') {
+      await extractZipPage(archivePath, entryName, scratchPath, signal);
+    } else if (format === 'epub') {
+      const { materializeEpubPage } = require('./epub.cjs');
+      await materializeEpubPage(archivePath, entryName, scratchPath, signal);
+    } else {
+      const { extractFormatPage } = require('./archiveNativeFormats.cjs');
+      await extractFormatPage(archivePath, format, entryName, scratchPath, signal);
+    }
+    signal.throwIfAborted();
+    if (getArchiveVersionToken(archivePath) !== versionToken) throw new Error('Archive changed during the read.');
+    try {
+      fs.renameSync(scratchPath, cachedPath);
+    } catch (error) {
+      // Another worker may have already published the same page. Its file can be open on Windows.
+      const published = fs.lstatSync(cachedPath, { throwIfNoEntry: false });
+      if (!['EEXIST', 'EPERM', 'EACCES'].includes(error.code) || !published?.isFile()
+          || published.size !== fs.statSync(scratchPath).size) throw error;
+    }
+    touchFile(cachedPath);
+    enforceCbzCacheLimit(cacheDir, cachedPath);
+    return cachedPath;
+  } finally {
+    fs.rmSync(scratchPath, { force: true });
+  }
 }
 
 function clearCbzCache() {
@@ -245,6 +350,7 @@ function normalizeComicInfoRecord(record) {
   const title = pickFirstString(record.Title, record.title, series);
   const number = pickFirstString(record.Number, record.number);
   const volume = pickFirstString(record.Volume, record.volume);
+  const language = pickFirstString(record.LanguageISO, record.languageiso);
   const summary = pickFirstString(record.Summary, record.summary, record.Notes, record.notes);
   const writer = pickFirstString(record.Writer, record.writer);
   const artist = pickFirstString(record.Penciller, record.Artist, record.Inker, record.artist);
@@ -257,7 +363,7 @@ function normalizeComicInfoRecord(record) {
   ];
   const dedupTags = [...new Map(tags.map((tag) => [tag.toLowerCase(), tag])).values()];
 
-  if (!title && !series && !summary && !writer && !artist && !year && dedupTags.length === 0) {
+  if (!title && !series && !number && !volume && !language && !summary && !writer && !artist && !year && dedupTags.length === 0) {
     return null;
   }
 
@@ -266,6 +372,7 @@ function normalizeComicInfoRecord(record) {
     series,
     number,
     volume,
+    language,
     summary,
     writer,
     artist,
@@ -278,6 +385,7 @@ function normalizeComicInfoRecord(record) {
 function parseComicInfoXml(xmlString) {
   if (!xmlString) return null;
   try {
+    if (Buffer.byteLength(xmlString) > COMIC_INFO_MAX_BYTES) return null;
     const parsed = xmlParser.parse(xmlString);
     const root = parsed?.ComicInfo || parsed?.comicinfo || parsed;
     return normalizeComicInfoRecord(root);
@@ -289,8 +397,10 @@ function parseComicInfoXml(xmlString) {
 async function extractComicInfoFromCbz(cbzPath) {
   const entries = await collectZipEntries(cbzPath);
   const match = entries.find((entry) => COMIC_INFO_NAMES.has(path.basename(String(entry.fileName || '')).toLowerCase()));
-  if (!match) return null;
-  const xmlBuffer = await readZipEntryBuffer(cbzPath, match.fileName);
+  if (!match || match.compressedSize > COMIC_INFO_MAX_BYTES || match.uncompressedSize > COMIC_INFO_MAX_BYTES) {
+    return null;
+  }
+  const xmlBuffer = await readZipEntryBuffer(cbzPath, match.fileName, { maxBytes: COMIC_INFO_MAX_BYTES });
   return parseComicInfoXml(xmlBuffer.toString('utf-8'));
 }
 
@@ -318,8 +428,17 @@ function findComicInfoSidecarCandidates(sourcePath) {
 function readComicInfoSidecar(sourcePath) {
   for (const candidate of findComicInfoSidecarCandidates(sourcePath)) {
     try {
-      if (!fs.existsSync(candidate)) continue;
-      const xml = fs.readFileSync(candidate, 'utf-8');
+      const fd = fs.openSync(candidate, 'r');
+      let xml;
+      try {
+        const stats = fs.fstatSync(fd);
+        if (!stats.isFile() || stats.size > COMIC_INFO_MAX_BYTES) continue;
+        const buffer = readAtSync(fd, stats.size + 1, 0);
+        if (buffer.length !== stats.size) continue;
+        xml = buffer.toString('utf-8');
+      } finally {
+        fs.closeSync(fd);
+      }
       const parsed = parseComicInfoXml(xml);
       if (parsed) {
         return {
@@ -336,7 +455,7 @@ function readComicInfoSidecar(sourcePath) {
 
 async function loadComicInfoForSource(sourcePath) {
   if (!sourcePath) return null;
-  if (isCbzFile(sourcePath)) {
+  if (archiveFormat(sourcePath) === 'zip') {
     try {
       return await extractComicInfoFromCbz(sourcePath);
     } catch (_error) {
@@ -346,13 +465,14 @@ async function loadComicInfoForSource(sourcePath) {
   return readComicInfoSidecar(sourcePath);
 }
 
-async function createCbzAssetResponse(cbzPath, entryName) {
-  const cachedPath = await ensureCbzEntryCached(cbzPath, entryName);
-  const stream = fs.createReadStream(cachedPath);
+async function createCbzAssetResponse(cachedPath, entryName, { signal } = {}) {
+  signal?.throwIfAborted();
+  const file = await fs.promises.open(cachedPath, 'r');
+  const stream = file.createReadStream({ signal });
   return new Response(Readable.toWeb(stream), {
     headers: {
-      'content-type': guessContentType(entryName),
-      'cache-control': 'public, max-age=31536000, immutable'
+      'content-type': guessContentType(cachedPath),
+      'cache-control': 'no-store'
     }
   });
 }
@@ -419,8 +539,9 @@ function readAtSync(fd, length, position) {
   return offset === buffer.length ? buffer : buffer.subarray(0, offset);
 }
 
-function readZipCentralDirectorySync(cbzPath) {
+function readZipCentralDirectorySync(cbzPath, maxEntries) {
   const stats = fs.statSync(cbzPath);
+  if (!stats.isFile()) return [];
   const fileSize = Number(stats.size || 0);
   if (fileSize < ZIP_EOCD_MIN_BYTES) return [];
 
@@ -439,9 +560,11 @@ function readZipCentralDirectorySync(cbzPath) {
     if (eocdOffset < 0) return [];
 
     const entryCount = tail.readUInt16LE(eocdOffset + 10);
+    if (entryCount > maxEntries) throw archiveLimitError();
     const cdSize = tail.readUInt32LE(eocdOffset + 12);
     const cdOffset = tail.readUInt32LE(eocdOffset + 16);
-    if (cdOffset < 0 || cdSize <= 0 || cdOffset + cdSize > fileSize) return [];
+    if (cdSize > ZIP_CENTRAL_DIRECTORY_MAX_BYTES && Number.isFinite(maxEntries)) throw archiveLimitError();
+    if (cdSize <= 0 || cdSize > ZIP_CENTRAL_DIRECTORY_MAX_BYTES || cdOffset + cdSize > fileSize) return [];
 
     const centralDirectory = readAtSync(fd, cdSize, cdOffset);
     const entries = [];
@@ -455,11 +578,13 @@ function readZipCentralDirectorySync(cbzPath) {
       const extraFieldLength = centralDirectory.readUInt16LE(offset + 30);
       const commentLength = centralDirectory.readUInt16LE(offset + 32);
       const localHeaderOffset = centralDirectory.readUInt32LE(offset + 42);
+      const crc32 = centralDirectory.readUInt32LE(offset + 16);
+      const flags = centralDirectory.readUInt16LE(offset + 8);
       const nameStart = offset + 46;
       const nameEnd = nameStart + fileNameLength;
       if (nameEnd > centralDirectory.length) break;
       const fileName = centralDirectory.toString('utf-8', nameStart, nameEnd);
-      entries.push({ fileName, compressionMethod, compressedSize, uncompressedSize, localHeaderOffset });
+      entries.push({ fileName, compressionMethod, compressedSize, uncompressedSize, localHeaderOffset, crc32, flags });
       offset += 46 + fileNameLength + extraFieldLength + commentLength;
     }
     return entries;
@@ -468,29 +593,29 @@ function readZipCentralDirectorySync(cbzPath) {
   }
 }
 
-function inspectCbzSync(cbzPath) {
+function inspectCbzSync(cbzPath, maxEntries = Infinity) {
   const versionToken = getArchiveVersionToken(cbzPath);
   const cached = cbzInspectionCache.get(cbzPath);
-  if (cached?.versionToken === versionToken) return cached.catalog;
+  if (maxEntries === Infinity && cached?.versionToken === versionToken) return cached.catalog;
 
-  const entries = readZipCentralDirectorySync(cbzPath)
+  const entries = readZipCentralDirectorySync(cbzPath, maxEntries)
     .filter((entry) => !/\/$/.test(entry.fileName || ''))
     .map((entry) => ({
       ...entry,
       fileName: normalizeEntryName(entry.fileName)
     }));
-  const imageEntries = entries
-    .filter((entry) => isImageEntry(entry.fileName))
-    .sort((a, b) => naturalCompare(a.fileName, b.fileName));
+  const imageEntries = selectArchiveImageEntries(entries);
   const comicInfoEntry = entries.find((entry) => (
     COMIC_INFO_NAMES.has(path.basename(String(entry.fileName || '')).toLowerCase())
   )) || null;
   const catalog = { entries, imageEntries, comicInfoEntry };
-  cbzInspectionCache.set(cbzPath, { versionToken, catalog });
+  if (maxEntries === Infinity) cbzInspectionCache.set(cbzPath, { versionToken, catalog });
   return catalog;
 }
 
-function readZipEntryDataFromFileSync(cbzPath, entry) {
+function readBoundedZipEntrySync(cbzPath, entry, maxBytes, { verifyChecksum = true } = {}) {
+  if (entry.compressedSize > maxBytes || entry.uncompressedSize > maxBytes) throw archiveLimitError();
+  if (entry.flags & 1) throw Object.assign(new Error('Encrypted ZIP entry.'), { code: 'ARCHIVE_UNSUPPORTED' });
   const fd = fs.openSync(cbzPath, 'r');
   try {
     const header = readAtSync(fd, 30, entry.localHeaderOffset);
@@ -501,19 +626,29 @@ function readZipEntryDataFromFileSync(cbzPath, entry) {
     const localExtraLength = header.readUInt16LE(28);
     const dataOffset = entry.localHeaderOffset + 30 + localFileNameLength + localExtraLength;
     const compressedData = readAtSync(fd, entry.compressedSize, dataOffset);
-    if (entry.compressionMethod === 0) return compressedData;
-    if (entry.compressionMethod === 8) return zlib.inflateRawSync(compressedData);
-    throw new Error(`Unsupported compression method: ${entry.compressionMethod}`);
+    if (compressedData.length !== entry.compressedSize) throw new Error('Incomplete archive entry.');
+    const data = entry.compressionMethod === 0 ? compressedData
+      : entry.compressionMethod === 8 ? zlib.inflateRawSync(compressedData, { maxOutputLength: maxBytes })
+        : null;
+    if (!data) throw Object.assign(new Error('Unsupported ZIP compression.'), { code: 'ARCHIVE_UNSUPPORTED' });
+    if (data.length !== entry.uncompressedSize || (verifyChecksum && zlib.crc32(data) !== entry.crc32)) {
+      throw Object.assign(new Error('Invalid ZIP entry checksum.'), { code: 'ARCHIVE_CORRUPT' });
+    }
+    return data;
   } finally {
     fs.closeSync(fd);
   }
 }
 
 function listCbzImageEntriesSync(cbzPath) {
+  return listCbzImageDetailsSync(cbzPath).map((entry) => entry.fileName);
+}
+
+function listCbzImageDetailsSync(cbzPath, { bounded = false } = {}) {
   try {
-    return inspectCbzSync(cbzPath).imageEntries
-      .map((entry) => entry.fileName);
-  } catch (_) {
+    return inspectCbzSync(cbzPath, bounded ? ZIP_ENTRY_LIMIT : Infinity).imageEntries;
+  } catch (error) {
+    if (bounded && error.code === 'ARCHIVE_LIMIT') throw error;
     return [];
   }
 }
@@ -521,8 +656,10 @@ function listCbzImageEntriesSync(cbzPath) {
 function extractComicInfoFromCbzSync(cbzPath) {
   try {
     const match = inspectCbzSync(cbzPath).comicInfoEntry;
-    if (!match) return null;
-    const xmlBuffer = readZipEntryDataFromFileSync(cbzPath, match);
+    if (!match || match.compressedSize > COMIC_INFO_MAX_BYTES || match.uncompressedSize > COMIC_INFO_MAX_BYTES) {
+      return null;
+    }
+    const xmlBuffer = readBoundedZipEntrySync(cbzPath, match, COMIC_INFO_MAX_BYTES, { verifyChecksum: false });
     return parseComicInfoXml(xmlBuffer.toString('utf-8'));
   } catch (_) {
     return null;
@@ -531,17 +668,23 @@ function extractComicInfoFromCbzSync(cbzPath) {
 
 function loadComicInfoForSourceSync(sourcePath) {
   if (!sourcePath) return null;
-  if (isCbzFile(sourcePath)) return extractComicInfoFromCbzSync(sourcePath);
+  if (archiveFormat(sourcePath) === 'zip') return extractComicInfoFromCbzSync(sourcePath);
   return readComicInfoSidecar(sourcePath);
 }
 
 module.exports = {
   CBZ_CACHE_MAX_BYTES,
+  CBZ_PAGE_MAX_BYTES,
   isCbzFile,
+  isImageEntry,
   listCbzImageEntries,
   listCbzImageEntriesSync,
+  listCbzImageDetailsSync,
+  selectArchiveImageEntries,
   readZipEntryBuffer,
-  ensureCbzEntryCached,
+  readBoundedZipEntrySync,
+  readZipDirectory: (file) => readZipCentralDirectorySync(file, ZIP_ENTRY_LIMIT),
+  materializeArchivePage,
   clearCbzCache,
   createCbzAssetResponse,
   loadComicInfoForSource,

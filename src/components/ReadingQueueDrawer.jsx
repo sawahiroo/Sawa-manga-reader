@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
-import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
-import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical } from 'lucide-react';
 import {
@@ -20,7 +20,7 @@ function sourceLabel(source) {
   return 'Lecture';
 }
 
-function QueueItemCard({ item, onOpenItem, onRemoveItem, onTogglePinned }) {
+function QueueItemCard({ item, onOpenItem, onRemoveItem, onTogglePinned, keyboardActive, onHandleKeyDown, onHandleBlur }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.key });
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -31,14 +31,18 @@ function QueueItemCard({ item, onOpenItem, onRemoveItem, onTogglePinned }) {
     <article
       ref={setNodeRef}
       style={style}
-      className={`queue-item-card ${isDragging ? 'queue-item-card-dragging' : ''} ${item.pinned ? 'queue-item-card-pinned' : ''}`}
+      className={`queue-item-card ${isDragging || keyboardActive ? 'queue-item-card-dragging' : ''} ${item.pinned ? 'queue-item-card-pinned' : ''}`}
     >
       <button
         type="button"
         className="queue-item-drag-handle"
         {...attributes}
         aria-label={`Réordonner ${item.title} — ${item.subtitle}`}
+        aria-pressed={keyboardActive}
+        aria-describedby="queue-keyboard-instructions"
         {...listeners}
+        onKeyDown={(event) => onHandleKeyDown(event, item.key)}
+        onBlur={onHandleBlur}
       >
         <GripVertical size={16} />
       </button>
@@ -95,12 +99,11 @@ function ReadingQueueDrawer({
   onReorderItems,
   blocked = false
 }) {
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const orderedItemIds = useMemo(() => items.map((item) => item.key), [items]);
   const closeButtonRef = useRef(null);
+  const [keyboardMove, setKeyboardMove] = useState(null);
+  const [queueAnnouncement, setQueueAnnouncement] = useState('');
 
   useEffect(() => {
     if (!open) return undefined;
@@ -111,13 +114,42 @@ function ReadingQueueDrawer({
     };
   }, [open]);
 
-  function handleDragEnd(event) {
-    const { active, over } = event;
-    if (!active?.id || !over?.id || active.id === over.id) return;
-    const oldIndex = items.findIndex((item) => item.key === active.id);
-    const newIndex = items.findIndex((item) => item.key === over.id);
+  function reorderItem(activeKey, targetKey) {
+    if (!activeKey || !targetKey || activeKey === targetKey) return;
+    const oldIndex = items.findIndex((item) => item.key === activeKey);
+    const newIndex = items.findIndex((item) => item.key === targetKey);
     if (oldIndex === -1 || newIndex === -1 || items[oldIndex].pinned !== items[newIndex].pinned) return;
     onReorderItems?.(arrayMove(items, oldIndex, newIndex));
+  }
+
+  function onHandleKeyDown(event, key) {
+    const active = keyboardMove?.key === key;
+    const confirm = event.key === ' ' || event.key === 'Enter';
+    const move = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    if (!confirm && !(active && (move || event.key === 'Escape'))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat && confirm) return;
+
+    if (confirm && !active) {
+      setKeyboardMove({ key, target: key });
+      setQueueAnnouncement('Utilisez les flèches pour choisir la position.');
+    } else if (confirm) {
+      reorderItem(key, keyboardMove.target);
+      setKeyboardMove(null);
+      setQueueAnnouncement('Réorganisation terminée.');
+    } else if (move) {
+      const currentIndex = items.findIndex((item) => item.key === keyboardMove.target);
+      const targetIndex = currentIndex + (event.key === 'ArrowUp' ? -1 : 1);
+      const current = items[currentIndex];
+      const target = items[targetIndex];
+      if (!current || !target || current.pinned !== target.pinned) return;
+      setKeyboardMove({ key, target: target.key });
+      setQueueAnnouncement(`Position ${targetIndex + 1} sur ${items.length}.`);
+    } else {
+      setKeyboardMove(null);
+      setQueueAnnouncement('Réorganisation annulée.');
+    }
   }
 
   function keepFocusInDrawer(event) {
@@ -136,6 +168,8 @@ function ReadingQueueDrawer({
     <div className={`queue-drawer-layer ${open ? 'open' : ''}`} aria-hidden={!open} inert={open ? undefined : ''}>
       <button type="button" className="queue-drawer-scrim" onClick={onClose} aria-label="Fermer la file d’attente" tabIndex={-1} />
       <aside id="reading-queue" className={`queue-drawer ${open ? 'open' : ''}`} role="dialog" aria-modal={open || undefined} aria-labelledby="reading-queue-title" onKeyDown={keepFocusInDrawer}>
+        <span id="queue-keyboard-instructions" hidden>Espace ou Entrée pour saisir et déposer. Flèches haut et bas pour déplacer. Échap pour annuler.</span>
+        <span className="queue-keyboard-status" role="status">{queueAnnouncement}</span>
         <div className="queue-drawer-head">
           <div>
             <h3 id="reading-queue-title">File d’attente</h3>
@@ -155,7 +189,7 @@ function ReadingQueueDrawer({
             <span>Ajoute un manga ou un chapitre depuis son menu.</span>
           </div>
         ) : (
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({ active, over }) => reorderItem(active?.id, over?.id)}>
             <SortableContext items={orderedItemIds} strategy={verticalListSortingStrategy}>
               <div className="queue-drawer-list">
                 {items.map((item) => (
@@ -165,6 +199,9 @@ function ReadingQueueDrawer({
                     onOpenItem={onOpenItem}
                     onRemoveItem={onRemoveItem}
                     onTogglePinned={onTogglePinned}
+                    keyboardActive={keyboardMove?.key === item.key}
+                    onHandleKeyDown={onHandleKeyDown}
+                    onHandleBlur={() => setKeyboardMove(null)}
                   />
                 ))}
               </div>

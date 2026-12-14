@@ -56,7 +56,8 @@ function getPowerShellCommand() {
 }
 
 function buildPowerShellArgs(script) {
-  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Sta', '-Command', script];
+  const utf8 = '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)';
+  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Sta', '-Command', `${utf8}\n${script}`];
 }
 
 function executePowerShellSync(script, extraEnv = {}) {
@@ -116,6 +117,8 @@ function executePowerShell(script, extraEnv = {}) {
     let stdout = '';
     let stderr = '';
 
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       stdout += String(chunk || '');
     });
@@ -179,7 +182,7 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
 
 function Await-WinRt {
-  param([Parameter(Mandatory = $true)] $Operation)
+  param([Parameter(Mandatory = $true)] $Operation, [Parameter(Mandatory = $true)] [type] $ResultType)
 
   $method = [System.WindowsRuntimeSystemExtensions].GetMethods() |
     Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and $_.GetParameters().Count -eq 1 -and $_.GetGenericArguments().Count -eq 1 } |
@@ -189,8 +192,7 @@ function Await-WinRt {
     throw 'AsTask est indisponible.'
   }
 
-  $resultType = $Operation.GetType().GenericTypeArguments[0]
-  $genericMethod = $method.MakeGenericMethod($resultType)
+  $genericMethod = $method.MakeGenericMethod($ResultType)
   $task = $genericMethod.Invoke($null, @($Operation))
   $task.Wait()
   return $task.Result
@@ -252,11 +254,11 @@ if (-not $engine) {
 
 $stream = $null
 try {
-  $file = Await-WinRt ([Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]::GetFileFromPathAsync($env:SAWA_OCR_IMAGE_PATH))
-  $stream = Await-WinRt ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read))
-  $decoder = Await-WinRt ([Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]::CreateAsync($stream))
-  $bitmap = Await-WinRt ($decoder.GetSoftwareBitmapAsync())
-  $result = Await-WinRt ($engine.RecognizeAsync($bitmap))
+  $file = Await-WinRt ([Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]::GetFileFromPathAsync($env:SAWA_OCR_IMAGE_PATH)) ([Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime])
+  $stream = Await-WinRt ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime])
+  $decoder = Await-WinRt ([Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime])
+  $bitmap = Await-WinRt ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime])
+  $result = Await-WinRt ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType=WindowsRuntime])
 
   $lines = @()
   foreach ($line in $result.Lines) {
@@ -414,6 +416,8 @@ function runTesseractOcr(imagePath, languages = ['eng']) {
     let stdout = '';
     let stderr = '';
 
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       stdout += String(chunk || '');
     });
@@ -442,7 +446,9 @@ async function runWindowsOcr(imagePath, languages = []) {
   if (!parsed) {
     throw new Error('Le moteur OCR Windows a renvoye une reponse invalide.');
   }
-  return String(parsed.text || '').replace(/\r\n/g, '\n').trim();
+  const text = Array.isArray(parsed.lines) && parsed.lines.length
+    ? parsed.lines.join('\n') : parsed.text;
+  return String(text || '').replace(/\r\n/g, '\n').trim();
 }
 
 function runOcrOnImage(imagePath, languages = ['eng']) {

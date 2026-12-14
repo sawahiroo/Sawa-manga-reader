@@ -21,11 +21,14 @@ function isAtLeast(version, minimum) {
 }
 
 describe('production dependency security floors', () => {
-  it('keeps fast-xml-parser at or above the patched 5.7.0 release', () => {
+  it.each([
+    ['fast-xml-parser', '5.12.1'],
+    ['sharp', '0.35.6']
+  ])('keeps %s at or above the patched %s release', (name, minimum) => {
     const lock = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package-lock.json'), 'utf8'));
-    const installed = lock.packages?.['node_modules/fast-xml-parser']?.version;
+    const installed = lock.packages?.[`node_modules/${name}`]?.version;
 
     expect(installed).toBeTruthy();
-    expect(isAtLeast(installed, '5.7.0')).toBe(true);
+    expect(isAtLeast(installed, minimum)).toBe(true);
   });
 });

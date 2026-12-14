@@ -12,7 +12,7 @@ export function ExistingInstallModal({
     <Modal
       kind="info"
       title="Une version de Sawa est déjà installée"
-      sub={`v${version || '3.x.x'} → v5.0.2 · Sawa Horizon`}
+      sub={`v${version || '3.x.x'} → v${__SAWA_VERSION__} · Sawa Horizon`}
       footer={
         <>
           <button className="btn" onClick={onCancel}>

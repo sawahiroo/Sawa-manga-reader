@@ -1,0 +1,63 @@
+name: Validate desktop
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [codex/sawa-architecture-migration]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: windows-latest
+            install_scope: currentUser
+          - os: windows-latest
+            install_scope: allUsers
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22.20.0'
+          cache: npm
+      - run: npm ci
+      - run: npm exec --no -- install-electron
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm audit --omit=dev
+      - name: Build Windows desktop
+        if: runner.os == 'Windows'
+        run: npm run pack:dir -- --publish never
+      - name: Build the Windows setup wizard
+        if: runner.os == 'Windows'
+        env:
+          SAWA_INSTALLER_OUTPUT: ${{ runner.temp }}\sawa
+        run: node scripts/build-installer.mjs
+      - name: Install Sawa on the disposable Windows VM
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        env:
+          SAWA_NSIS_INSTALL_SCOPE: ${{ matrix.install_scope }}
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $wrapper = Join-Path $env:RUNNER_TEMP "sawa/release-installer/Sawa-Setup-$version.exe"
+          $extracted = Join-Path $env:RUNNER_TEMP 'sawa-sfx'
+          7z x $wrapper "-o$extracted" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract the NSIS wrapper.' }
+          $wizard = @(Get-ChildItem -LiteralPath $extracted -Recurse -Filter installer-ui.exe)
+          if ($wizard.Count -ne 1) { throw 'Expected one wizard in the NSIS wrapper.' }
+          $env:SAWA_INSTALLER_UI_EXE = $wizard[0].FullName
+          npx playwright test --config=playwright.electron.config.js installer-smoke installer-install --output "$env:RUNNER_TEMP/sawa-e2e"
+      - name: Build Debian package
+        if: runner.os == 'Linux'
+        run: npm run dist:linux -- --publish never --config.deb.compression=gz

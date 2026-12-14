@@ -49,7 +49,7 @@ export function WelcomePage({ state, dispatch }) {
             Sawa Manga Library
           </span>
         </h1>
-        <div className="rule-ornament">✦ v 5.0.2 ✦</div>
+        <div className="rule-ornament">✦ v {__SAWA_VERSION__} ✦</div>
 
         <p
           style={{

@@ -1,8 +1,12 @@
 import { createRequire } from 'node:module';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
 const { areScanIndexesEquivalent } = require('../electron/services/libraryScanner.cjs');
+const { scanLibraryInWorker } = require('../electron/services/libraryScanWorker.cjs');
 const { normalizeState } = require('../electron/services/storage.cjs');
 
 function entry(overrides = {}) {
@@ -24,6 +28,18 @@ function entry(overrides = {}) {
 }
 
 describe('scan index equivalence', () => {
+  it('réémet le catalogue quand un chemin revient avec le même index', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'sawa-scan-availability-'));
+    try {
+      const categories = [{ id: 'mounted', path: directory, availability: 'missing' }];
+      const options = { skipUnchanged: true };
+      const mounted = await scanLibraryInWorker({ categories, scanIndex: { entries: [] } }, options);
+      expect(mounted.categories).toMatchObject([{ id: 'mounted', exists: true }]);
+      categories[0].availability = 'available';
+      expect(await scanLibraryInWorker({ categories, scanIndex: mounted.scanIndex }, options)).toEqual({ unchanged: true });
+    } finally { await fs.rmdir(directory); }
+  });
+
   it('ignores timestamps when disk signatures are unchanged', () => {
     const previous = { entries: [entry()] };
     const next = { entries: [entry({ updatedAt: '2026-06-29T12:00:00.000Z' })] };

@@ -1,0 +1,30 @@
+.reader-playback-button {
+  flex: 0 0 auto;
+}
+
+.reader-playback-button[aria-pressed="true"] {
+  color: var(--accent, #8caef3);
+}
+
+.reader-playback-button:disabled {
+  opacity: 0.45;
+}
+
+.reader-playback-speed {
+  flex: 0 0 auto;
+  background: #141c2b;
+  color: #eef4ff;
+  border: 1px solid #54627a;
+  border-radius: 6px;
+  min-height: 32px;
+  padding: 3px 7px;
+  font: inherit;
+}
+
+.reader-playback-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}

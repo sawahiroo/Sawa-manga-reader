@@ -430,11 +430,13 @@ export async function removeIsolatedProfile(profileRoot) {
   throw lastError;
 }
 
-export async function launchSawa(profileRoot, extraEnv = {}) {
+export async function launchSawa(profileRoot, extraEnv = {}, profileId) {
   const startedAt = performance.now();
   const executablePath = String(extraEnv.SAWA_PACKAGED_EXE ?? process.env.SAWA_PACKAGED_EXE ?? '').trim();
+  const args = executablePath ? [] : ['.'];
+  if (profileId) args.push(`--sawa-profile=${profileId}`);
   const application = await electron.launch({
-    args: executablePath ? [] : ['.'],
+    args,
     ...(executablePath ? { executablePath: path.resolve(executablePath) } : {}),
     cwd: REPO_ROOT,
     env: {
@@ -467,15 +469,20 @@ export async function launchSawa(profileRoot, extraEnv = {}) {
   }
   const isSawaInterface = await interfaceRoot.evaluate((node) => node.classList.contains('app-shell'));
   const librarySelector = isSawaInterface ? '.library-view' : '.kv-scroll-region';
-  if (!await page.locator(librarySelector).isVisible()) {
-    const libraryNavigation = isSawaInterface
-      ? page.getByText('Bibliotheque', { exact: true }).first()
-      : page.getByText('Toutes les series', { exact: true }).first();
-    await libraryNavigation.waitFor({ state: 'visible', timeout: 20_000 });
-    await libraryNavigation.click();
+  try {
+    if (!await page.locator(librarySelector).isVisible()) {
+      const libraryNavigation = isSawaInterface
+        ? page.getByText('Bibliotheque', { exact: true }).first()
+        : page.getByText('Toutes les series', { exact: true }).first();
+      await libraryNavigation.waitFor({ state: 'visible', timeout: 20_000 });
+      await libraryNavigation.click();
+    }
+    await page.locator(librarySelector).waitFor({ state: 'visible', timeout: 20_000 });
+    await page.locator(`${librarySelector} [data-manga-id]`).first().waitFor({ state: 'visible', timeout: 20_000 });
+  } catch (error) {
+    await application.close().catch(() => {});
+    throw error;
   }
-  await page.locator(librarySelector).waitFor({ state: 'visible', timeout: 20_000 });
-  await page.locator(`${librarySelector} [data-manga-id]`).first().waitFor({ state: 'visible', timeout: 20_000 });
   return {
     application,
     page,

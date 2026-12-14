@@ -1,3 +1,5 @@
+const { analyzeChapterSequence } = require('../../packages/domain/chapterSequence.cjs');
+
 function uniqueStrings(values) {
   return [...new Set((Array.isArray(values) ? values : [])
     .map((value) => String(value || '').trim())
@@ -37,6 +39,22 @@ function hasAnyId(values = [], entity = {}) {
 
 function resolveMetadata(manga = {}, persistedState = {}) {
   return getByEntityId(persistedState.metadata, manga) || {};
+}
+
+function resolveRecommendationGenres(manga, state) {
+  const metadata = resolveMetadata(manga, state);
+  const adultSource = ['nhentai', 'imhentai', 'hentaiera'].includes(metadata.onlineSource);
+  const canUseOnlineGenres = !adultSource || state.ui?.allowNsfwSources;
+  const comicInfoGenres = [manga.comicInfo, ...(manga.chapters || []).map((chapter) => chapter.comicInfo)]
+    .flatMap((info) => {
+      const genre = info?.raw?.Genre ?? info?.raw?.genre ?? info?.genre;
+      return typeof genre === 'string' ? genre.split(/[,;|]/) : [];
+    });
+  return uniqueStrings([
+    ...(Array.isArray(metadata.genres) ? metadata.genres : []),
+    ...(canUseOnlineGenres && Array.isArray(metadata.onlineGenres) ? metadata.onlineGenres : []),
+    ...comicInfoGenres
+  ].filter((genre) => typeof genre === 'string'));
 }
 
 function resolveTagsForManga(manga = {}, persistedState = {}) {
@@ -189,7 +207,10 @@ function computeMangaProgress(chapters = []) {
 
 function overlayManga(manga = {}, persistedState = {}) {
   const metadata = resolveMetadata(manga, persistedState);
-  const chapters = (Array.isArray(manga.chapters) ? manga.chapters : []).map((chapter) => overlayChapter(chapter, persistedState));
+  const localChapters = Array.isArray(manga.chapters) ? manga.chapters : [];
+  const sequence = manga.chapterNumbering
+    ? { chapters: localChapters, chapterNumbering: manga.chapterNumbering } : analyzeChapterSequence(localChapters);
+  const chapters = sequence.chapters.map((chapter) => overlayChapter(chapter, persistedState));
   const progress = computeMangaProgress(chapters);
   const readingState = deriveMangaReadingState(manga, chapters, persistedState);
   const withMetadata = applyMetadataOverlay(manga, metadata);
@@ -200,6 +221,7 @@ function overlayManga(manga = {}, persistedState = {}) {
     ...withMetadata,
     chapterCount,
     chapters,
+    chapterNumbering: sequence.chapterNumbering,
     completedChapterCount: progress.completedChapterCount,
     progressPercent: progress.progressPercent,
     progress: progress.progress,
@@ -301,5 +323,6 @@ function buildInteractiveLibraryPayload({ rawLibrary, persisted, scanLibrary }) 
 
 module.exports = {
   applyPersistedOverlayToLibrary,
-  buildInteractiveLibraryPayload
+  buildInteractiveLibraryPayload,
+  resolveRecommendationGenres
 };

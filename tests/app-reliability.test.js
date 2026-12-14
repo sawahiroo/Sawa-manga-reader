@@ -88,6 +88,6 @@ describe('application reliability markers', () => {
     expect(mainSource).toContain('readLastValidSnapshot(getUserDataPath())');
     expect(mainSource).toContain('activateRuntimeStateOverride(safeModeSnapshot.state, { readOnly: true })');
     expect(mainSource).toContain('safeModeSnapshotLoaded');
-    expect(mainSource).toContain('const restored = await importBackup(backupPath)');
+    expect(mainSource).toContain('const restored = await importBackup(approvedBackup.path)');
   });
 });

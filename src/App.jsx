@@ -1,4 +1,5 @@
 import { Suspense, lazy, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { describeArchiveError, isArchiveChapter } from './utils/archiveMedia.js';
 import TitleBar from './components/TitleBar.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import TopBar from './components/TopBar.jsx';
@@ -19,7 +20,9 @@ import TextPromptModal from './components/TextPromptModal.jsx';
 import ShellErrorBoundary from './components/ShellErrorBoundary.jsx';
 import ReliabilityNoticeCenter from './components/ReliabilityNoticeCenter.jsx';
 import { resolveNumberedTabIndex } from './interfaces/kavita/tabInteractions.js';
-import { createReaderSessionStore } from './interfaces/kavita/readerSessionStore.js';
+import { createReaderSessionStore } from './reader/sessionStore.js';
+import { requestChapterPages } from './reader/pageLoading.js';
+import { pauseReaderForNavigation } from './reader/readerPlayback.js';
 import { createInterfaceTransitionCoordinator } from './interfaces/interfaceTransition.js';
 import {
   AlertIcon,
@@ -53,6 +56,7 @@ import {
   resolveSmartCollection,
   sortMangas
 } from './utils/reader.js';
+import { selectResumeChapter } from './utils/smartCollections.js';
 import { mergePayloadForStability } from './utils/payloadMerge.js';
 import { createLibraryReferenceIndex } from './utils/libraryReferenceIndex.js';
 import { isTextContextRequest } from './utils/textContextMenu.js';
@@ -121,6 +125,26 @@ import {
   updateSearchState
 } from './utils/searchSession.js';
 
+import {
+  INITIAL_TAB,
+  INITIAL_WORKSPACE,
+  MAX_WORKSPACES,
+  sanitizeReaderState,
+  sanitizeReaderIntent,
+  normalizeView,
+  normalizeTabScreen,
+  normalizeVaultCategoryFilterId,
+  createTab,
+  sanitizeTab,
+  createWorkspace,
+  getTabView,
+  restoreSessionModel
+} from './utils/workspaceSession.js';
+
+import { DEFAULT_KEYBOARD_SHORTCUTS, eventMatchesShortcut, formatShortcutLabel } from './utils/shortcuts.js';
+
+export { restoreSessionModel };
+
 const SettingsDrawer = lazy(() => import('./components/SettingsDrawer.jsx'));
 const CollectionsView = lazy(() => import('./components/CollectionsView.jsx'));
 const MaintenanceView = lazy(() => import('./components/MaintenanceView.jsx'));
@@ -131,89 +155,9 @@ const SourcesView = lazy(() => import('./components/SourcesView.jsx'));
 const KavitaShell = lazy(() => import('./interfaces/kavita/KavitaShell.jsx'));
 const preloadKavitaShell = () => import('./interfaces/kavita/KavitaShell.jsx');
 
-const DEFAULT_KEYBOARD_SHORTCUTS = {
-  nextPage: 'ArrowRight',
-  prevPage: 'ArrowLeft',
-  nextChapter: 'Ctrl+ArrowRight',
-  prevChapter: 'Ctrl+ArrowLeft',
-  toggleFullscreen: 'F',
-  toggleUI: 'H',
-  zoomIn: '+',
-  zoomOut: '-',
-  zoomReset: '0',
-  exitReader: 'Escape',
-  openCommandPalette: 'Ctrl+K',
-  toggleReadingQueue: 'Ctrl+Shift+Q',
-  newTab: 'Ctrl+T',
-  closeTab: 'Ctrl+W',
-  goBack: 'Alt+ArrowLeft',
-  openSettings: 'Ctrl+,',
-  openSources: 'Ctrl+Shift+S',
-  toggleSidebar: 'Ctrl+B',
-  panicLock: 'Ctrl+Shift+L',
-  nextTab: 'Ctrl+Tab',
-  prevTab: 'Ctrl+Shift+Tab'
-};
-
 function isEditableTarget(target) {
   const tagName = target?.tagName?.toLowerCase();
   return target?.isContentEditable || ['input', 'textarea', 'select'].includes(tagName);
-}
-
-function normalizeShortcutToken(token = '') {
-  const value = String(token || '').trim();
-  if (!value) return '';
-  const lower = value.toLowerCase();
-  if (['control', 'ctrl', 'meta', 'cmd', 'command'].includes(lower)) return 'Ctrl';
-  if (['shift'].includes(lower)) return 'Shift';
-  if (['alt', 'option'].includes(lower)) return 'Alt';
-  if (['esc', 'escape'].includes(lower)) return 'Escape';
-  if (['arrowleft', 'left'].includes(lower)) return 'ArrowLeft';
-  if (['arrowright', 'right'].includes(lower)) return 'ArrowRight';
-  if (['arrowup', 'up'].includes(lower)) return 'ArrowUp';
-  if (['arrowdown', 'down'].includes(lower)) return 'ArrowDown';
-  if (lower === 'browserback') return 'BrowserBack';
-  if (lower === 'tab') return 'Tab';
-  if (lower === 'space' || lower === 'spacebar') return 'Space';
-  if (lower === 'comma') return ',';
-  if (lower === 'plus') return '+';
-  if (lower === 'minus') return '-';
-  if (value.length === 1) return value.toUpperCase();
-  return value;
-}
-
-function splitShortcut(shortcut = '') {
-  return String(shortcut || '')
-    .split('+')
-    .map((token) => normalizeShortcutToken(token))
-    .filter(Boolean);
-}
-
-function getEventShortcutTokens(event) {
-  const tokens = [];
-  if (event.ctrlKey || event.metaKey) tokens.push('Ctrl');
-  if (event.shiftKey) tokens.push('Shift');
-  if (event.altKey) tokens.push('Alt');
-
-  let key = event.key || event.code || '';
-  if (key === '=' && event.shiftKey) key = '+';
-  const normalizedKey = normalizeShortcutToken(key);
-  if (normalizedKey && !['Ctrl', 'Shift', 'Alt'].includes(normalizedKey)) {
-    tokens.push(normalizedKey);
-  }
-  return tokens;
-}
-
-function eventMatchesShortcut(event, shortcut = '') {
-  const expected = splitShortcut(shortcut);
-  if (expected.length === 0) return false;
-  const actual = getEventShortcutTokens(event);
-  if (expected.length !== actual.length) return false;
-  return expected.every((token, index) => token === actual[index]);
-}
-
-function formatShortcutLabel(shortcut = '') {
-  return splitShortcut(shortcut).join('+');
 }
 
 function LazyPanelPlaceholder({ label = 'Chargement de l interface...' }) {
@@ -222,80 +166,6 @@ function LazyPanelPlaceholder({ label = 'Chargement de l interface...' }) {
       {label}
     </div>
   );
-}
-
-function sanitizeReaderState(state = null) {
-  if (!state || typeof state !== 'object') return null;
-  const zoom = Number(state.zoom);
-  const scrollTop = Number(state.scrollTop);
-  const scrollRatio = Number(state.scrollRatio);
-  const anchorPageIndex = Number(state.anchorPageIndex);
-  const intraPageOffset = Number(state.intraPageOffset);
-  const furthestPageIndex = Number(state.furthestPageIndex);
-  return {
-    mode: typeof state.mode === 'string' ? state.mode : null,
-    fitMode: typeof state.fitMode === 'string' ? state.fitMode : null,
-    zoom: Number.isFinite(zoom) ? zoom : null,
-    scrollTop: Number.isFinite(scrollTop) ? scrollTop : 0,
-    scrollRatio: Number.isFinite(scrollRatio) ? scrollRatio : 0,
-    anchorPageIndex: Number.isFinite(anchorPageIndex) ? Math.max(0, Math.floor(anchorPageIndex)) : null,
-    intraPageOffset: Number.isFinite(intraPageOffset) ? Math.max(0, intraPageOffset) : 0,
-    furthestPageIndex: Number.isFinite(furthestPageIndex) ? Math.max(0, Math.floor(furthestPageIndex)) : null
-  };
-}
-
-function sanitizeReaderIntent(intent = null) {
-  if (!intent || typeof intent !== 'object') return null;
-  const kind = ['normal', 'exact-page', 'restart'].includes(intent.kind) ? intent.kind : 'normal';
-  return {
-    kind,
-    pageIndex: Math.max(0, Math.floor(Number(intent.pageIndex) || 0)),
-    token: typeof intent.token === 'string' && intent.token ? intent.token : `${kind}-restored`
-  };
-}
-
-function normalizeView(view = {}) {
-  const normalizedReaderState = sanitizeReaderState(view?.readerState);
-  return {
-    screen: 'library',
-    mangaId: null,
-    chapterId: null,
-    pageIndex: 0,
-    ...view,
-    readerState: normalizedReaderState,
-    readerIntent: sanitizeReaderIntent(view?.readerIntent),
-    readerNotice: typeof view?.readerNotice === 'string' ? view.readerNotice : null
-  };
-}
-
-const TAB_SCREEN_KEYS = new Set([
-  'library', 'dashboard', 'favorites', 'recents', 'collections',
-  'maintenance', 'workbench', 'vault', 'sources'
-]);
-
-function normalizeTabScreen(screen) {
-  const value = String(screen || '').trim();
-  return TAB_SCREEN_KEYS.has(value) ? value : 'library';
-}
-
-function normalizeVaultCategoryFilterId(value) {
-  const normalized = String(value || '').trim();
-  return normalized || null;
-}
-
-let tabSequence = 0;
-function createTab(initialView, seedStack = [], options = {}) {
-  tabSequence += 1;
-  return {
-    id: `tab-${Date.now()}-${tabSequence}`,
-    screen: normalizeTabScreen(options?.screen),
-    vaultCategoryFilterId: normalizeVaultCategoryFilterId(options?.vaultCategoryFilterId),
-    pinned: false,
-    incognito: Boolean(options?.incognito),
-    searchPrivate: Boolean(options?.searchPrivate),
-    searchState: normalizeSearchState(options?.searchState),
-    stack: [...seedStack.map(normalizeView), normalizeView(initialView)]
-  };
 }
 
 function choosePreferredOcrLanguages(info = {}) {
@@ -323,150 +193,6 @@ function choosePreferredOcrLanguages(info = {}) {
   ].filter(Boolean);
 
   return preferred.length > 0 ? [...new Set(preferred)] : [languageCodes[0]];
-}
-
-const INITIAL_TAB = createTab(normalizeView());
-const MAX_WORKSPACES = 8;
-const WORKSPACE_ICON_KEYS = ['home', 'library', 'layout', 'scroll', 'heart', 'sparkles', 'layers', 'book'];
-let workspaceSequence = 0;
-
-function defaultWorkspaceName(index) {
-  return `Espace ${index + 1}`;
-}
-
-function nextWorkspaceId() {
-  workspaceSequence += 1;
-  return `workspace-${Date.now()}-${workspaceSequence}`;
-}
-
-function sanitizeTab(candidate, fallbackIdPrefix = 'restored') {
-  const stack = Array.isArray(candidate?.stack) && candidate.stack.length > 0
-    ? candidate.stack.map(normalizeView)
-    : [normalizeView()];
-
-  return {
-    id: typeof candidate?.id === 'string' && candidate.id.trim()
-      ? candidate.id
-      : `${fallbackIdPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    screen: normalizeTabScreen(candidate?.screen),
-    vaultCategoryFilterId: normalizeVaultCategoryFilterId(candidate?.vaultCategoryFilterId),
-    pinned: Boolean(candidate?.pinned),
-    incognito: Boolean(candidate?.incognito),
-    searchPrivate: Boolean(candidate?.searchPrivate),
-    searchState: normalizeSearchState(candidate?.searchState, candidate?.search),
-    stack
-  };
-}
-
-function sanitizeWorkspace(candidate, index = 0) {
-  const id = typeof candidate?.id === 'string' && candidate.id.trim()
-    ? candidate.id
-    : nextWorkspaceId();
-
-  const name = typeof candidate?.name === 'string' && candidate.name.trim()
-    ? candidate.name.trim()
-    : defaultWorkspaceName(index);
-
-  const iconKey = WORKSPACE_ICON_KEYS.includes(candidate?.iconKey)
-    ? candidate.iconKey
-    : WORKSPACE_ICON_KEYS[index % WORKSPACE_ICON_KEYS.length];
-
-  const tabs = Array.isArray(candidate?.tabs) && candidate.tabs.length > 0
-    ? candidate.tabs.map((tab, tabIndex) => sanitizeTab(tab, `${id}-${tabIndex}`))
-    : [createTab(normalizeView())];
-
-  const activeTabId = tabs.some((tab) => tab.id === candidate?.activeTabId)
-    ? candidate.activeTabId
-    : tabs[0].id;
-
-  return {
-    id,
-    name,
-    iconKey,
-    tabs,
-    activeTabId
-  };
-}
-
-function createWorkspace(index = 0, overrides = {}) {
-  return sanitizeWorkspace({
-    id: nextWorkspaceId(),
-    name: defaultWorkspaceName(index),
-    iconKey: WORKSPACE_ICON_KEYS[index % WORKSPACE_ICON_KEYS.length],
-    tabs: [createTab(normalizeView())],
-    ...overrides
-  }, index);
-}
-
-const INITIAL_WORKSPACE = createWorkspace(0, {
-  tabs: [INITIAL_TAB],
-  activeTabId: INITIAL_TAB.id
-});
-
-export function restoreSessionModel(session) {
-  const requiresSearchPrivacyMigration = Number(session?.searchPrivacyVersion || 0) < SEARCH_PRIVACY_VERSION;
-  const migrateWorkspaceSearchPrivacy = (workspace) => {
-    if (!requiresSearchPrivacyMigration) return workspace;
-    return {
-      ...workspace,
-      tabs: workspace.tabs.map((tab) => ({
-        ...tab,
-        searchPrivate: false,
-        searchState: normalizeSearchState(null)
-      }))
-    };
-  };
-
-  if ([2, 3, 4, 5, 6, 7, 8].includes(Number(session?.version)) && Array.isArray(session?.workspaces) && session.workspaces.length > 0) {
-    const restoredWorkspaces = session.workspaces
-      .slice(0, MAX_WORKSPACES)
-      .map((workspace, index) => migrateWorkspaceSearchPrivacy(sanitizeWorkspace(workspace, index)));
-
-    return {
-      searchPrivacyVersion: SEARCH_PRIVACY_VERSION,
-      version: 8,
-      workspaces: restoredWorkspaces,
-      activeWorkspaceId: restoredWorkspaces.some((workspace) => workspace.id === session?.activeWorkspaceId)
-        ? session.activeWorkspaceId
-        : restoredWorkspaces[0].id,
-      scrollPositions: Number(session?.version) >= 3 ? normalizeScrollPositions(session.scrollPositions) : {}
-    };
-  }
-
-  const restoredTabs = Array.isArray(session?.tabs) && session.tabs.length > 0
-    ? session.tabs.map((tab, index) => sanitizeTab(tab, `restored-${index}`))
-    : [createTab(normalizeView())];
-  const privacySafeTabs = requiresSearchPrivacyMigration
-    ? restoredTabs.map((tab) => ({
-        ...tab,
-        searchPrivate: false,
-        searchState: normalizeSearchState(null)
-      }))
-    : restoredTabs;
-
-  const restoredActiveTabId = privacySafeTabs.some((tab) => tab.id === session?.activeTabId)
-    ? session.activeTabId
-    : privacySafeTabs[0].id;
-
-  const defaultWorkspace = sanitizeWorkspace({
-    id: nextWorkspaceId(),
-    name: defaultWorkspaceName(0),
-    iconKey: WORKSPACE_ICON_KEYS[0],
-    tabs: privacySafeTabs,
-    activeTabId: restoredActiveTabId
-  }, 0);
-
-  return {
-    searchPrivacyVersion: SEARCH_PRIVACY_VERSION,
-    version: 8,
-    workspaces: [defaultWorkspace],
-    activeWorkspaceId: defaultWorkspace.id,
-    scrollPositions: {}
-  };
-}
-
-function getTabView(tab) {
-  return tab?.stack?.[tab.stack.length - 1] ?? normalizeView();
 }
 
 function neutralizeLockedVaultTabs(meta, view, vault, manga) {
@@ -549,52 +275,6 @@ function extractOrderFromText(value) {
   const matches = [...text.matchAll(/(\d+(?:[.,]\d+)?)/g)];
   if (!matches.length) return null;
   return toSortableNumber(matches[matches.length - 1][1]);
-}
-
-function buildChapterOrderDescriptor(chapter, index = 0) {
-  const metadataVolume = toSortableNumber(chapter?.volume);
-  const metadataNumber = toSortableNumber(chapter?.number);
-  if (metadataVolume !== null || metadataNumber !== null) {
-    return {
-      tier: 0,
-      volume: metadataVolume ?? 0,
-      number: metadataNumber ?? 0,
-      fallback: String(chapter?.name || '').toLowerCase(),
-      index
-    };
-  }
-
-  const filenameNumber = extractOrderFromText(chapter?.name) ?? extractOrderFromText(chapter?.path);
-  if (filenameNumber !== null) {
-    return {
-      tier: 1,
-      volume: 0,
-      number: filenameNumber,
-      fallback: String(chapter?.name || '').toLowerCase(),
-      index
-    };
-  }
-
-  return {
-    tier: 2,
-    volume: 0,
-    number: index,
-    fallback: String(chapter?.name || '').toLowerCase(),
-    index
-  };
-}
-
-function sortChaptersForNextCandidate(chapters = []) {
-  return [...chapters]
-    .map((chapter, index) => ({ chapter, order: buildChapterOrderDescriptor(chapter, index) }))
-    .sort((left, right) => (
-      left.order.tier - right.order.tier
-      || left.order.volume - right.order.volume
-      || left.order.number - right.order.number
-      || left.order.fallback.localeCompare(right.order.fallback, 'fr')
-      || left.order.index - right.order.index
-    ))
-    .map((entry) => entry.chapter);
 }
 
 function buildMangaOrderDescriptor(manga, index = 0) {
@@ -700,6 +380,10 @@ export default function App() {
   const [requestedCollectionId, setRequestedCollectionId] = useState(null);
   const [requestedCollectionsTab, setRequestedCollectionsTab] = useState('manual');
   const [chapterPagesCache, setChapterPagesCache] = useState({});
+  const [chapterPageFailure, setChapterPageFailure] = useState(null);
+  const cacheChapterPages = useCallback((chapterId, pages) => {
+    setChapterPagesCache((previous) => previous[chapterId] ? previous : { ...previous, [chapterId]: pages });
+  }, []);
   const [bootError, setBootError] = useState('');
   const [readingQueueOpen, setReadingQueueOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -755,6 +439,8 @@ export default function App() {
   const screenHistoryRef = useRef(new Map());
   const legacyExperimentalPatchPendingRef = useRef(false);
   const readerSessionStoreRef = useRef(null);
+  const readerReturnFocusRef = useRef(null);
+  const readerPreviewOriginsRef = useRef(new Map());
   const interfaceTransitionLockRef = useRef(false);
   const previousInterfaceModeRef = useRef('sawa');
   const latestStateRevisionRef = useRef(0);
@@ -1000,6 +686,22 @@ export default function App() {
           if (disposed) return;
           startTransition(() => {
             updatePayloadTracked((previous) => mergePayloadForStability(previous, incoming));
+            if (incoming?.organizerReferenceMoves) {
+              const mangaIds = new Map(incoming.organizerReferenceMoves.manga);
+              const chapterIds = new Map(incoming.organizerReferenceMoves.chapters);
+              const ids = new Map([...mangaIds, ...chapterIds]);
+              setWorkspaces((current) => current.map((workspace) => ({
+                ...workspace,
+                tabs: workspace.tabs.map((tab) => ({ ...tab, stack: tab.stack.map((view) => ({
+                  ...view, mangaId: mangaIds.get(view.mangaId) || view.mangaId,
+                  chapterId: chapterIds.get(view.chapterId) || view.chapterId
+                })) }))
+              })));
+              scrollPositionsRef.current = Object.fromEntries(Object.entries(scrollPositionsRef.current).map(([key, position]) => [
+                key.replace(/(?:manga|chapter)_[a-f0-9]+/g, (id) => ids.get(id) || id),
+                { ...position, anchorId: ids.get(position?.anchorId) || position?.anchorId }
+              ]));
+            }
             if (Array.isArray(incoming?.plugins)) {
               setPlugins(incoming.plugins);
             }
@@ -1140,12 +842,6 @@ export default function App() {
     setAddEntryMenuAnchor(null);
     setSourcesSection('explorer');
     setSourceExplorerContext(null);
-    setWorkspaces((current) => current.map((workspace) => workspace.id === activeWorkspaceId
-      ? {
-          ...workspace,
-          tabs: workspace.tabs.map((tab) => tab.screen === 'sources' ? { ...tab, screen: 'library' } : tab)
-        }
-      : workspace));
   }, [activeWorkspaceId, plugins]);
 
   useEffect(() => {
@@ -1285,6 +981,34 @@ export default function App() {
   }, [library.categories]);
 
   const activeView = getTabView(activeTab);
+  const showReadingStatistics = Boolean(payload && !activeTab?.incognito && !activeTab?.searchPrivate
+    && panicSession !== 'panic' && activeView.screen === 'library' && activeScreen === 'dashboard');
+  const showRecommendations = showReadingStatistics && (interfaceMode === 'kavita' || !ui.dashboardHiddenSections?.recommendations);
+  const publicCatalogueScope = useMemo(() => showReadingStatistics
+    ? JSON.stringify(library.allMangas.filter(manga => !manga.isPrivate && !manga.categoryHidden).map(manga => manga.id).sort())
+    : '', [showReadingStatistics, library.allMangas]);
+  const dashboardViewKey = `${activeWorkspaceId}/${activeTabId}/${publicCatalogueScope}`;
+  const recommendationRevision = payload?.stateRevision;
+  const [recommendationResult, setRecommendationResult] = useState(null);
+  useEffect(() => {
+    if (!showRecommendations) return undefined;
+    let active = true;
+    const publish = (entries, failed = false) => {
+      if (active) setRecommendationResult({ scope: dashboardViewKey, entries, failed });
+    };
+    window.mangaAPI.listRecommendations().then(publish, () => publish([], true));
+    return () => { active = false; };
+  }, [showRecommendations, dashboardViewKey, recommendationRevision]);
+  const recommendations = useMemo(() => {
+    if (!showRecommendations || recommendationResult?.scope !== dashboardViewKey) return null;
+    const byId = new Map(library.allMangas.filter((manga) => !manga.isPrivate && !manga.categoryHidden).map((manga) => [manga.id, manga]));
+    return {
+      failed: recommendationResult.failed,
+      entries: recommendationResult.entries.flatMap(({ mangaId, reasons }) => (
+        byId.has(mangaId) ? [{ manga: byId.get(mangaId), reasons }] : []
+      ))
+    };
+  }, [showRecommendations, recommendationResult, library.allMangas, dashboardViewKey]);
   const readerFocusActive = visualVariant === 'horizon'
     && activeView.screen === 'reader'
     && ui.readerFocusMode !== 'off';
@@ -1367,6 +1091,16 @@ export default function App() {
   }, [activeView.screen]);
 
   useEffect(() => {
+    window.mangaAPI?.setReaderTracking?.(activeView.screen === 'reader' ? {
+      mangaId: activeView.mangaId,
+      chapterId: activeView.chapterId,
+      tabId: activeTabId,
+      workspaceId: activeWorkspaceId,
+      incognito: Boolean(activeTab?.incognito)
+    } : null);
+  }, [activeView.screen, activeView.mangaId, activeView.chapterId, activeTab?.incognito, activeTabId, activeWorkspaceId]);
+
+  useEffect(() => {
     const flushOnBlur = () => {
       void flushReaderSession().catch(() => {});
     };
@@ -1379,20 +1113,21 @@ export default function App() {
 
   useEffect(() => {
     let lastSignalAt = 0;
-    const emitInteraction = () => {
+    const emitInteraction = (event) => {
       const now = Date.now();
+      if (event.isTrusted && (event.type !== 'wheel' || now - lastSignalAt >= 1200)) window.mangaAPI?.markReadingActivity?.();
       if ((now - lastSignalAt) < 1200) return;
       lastSignalAt = now;
       window.mangaAPI?.markInteraction?.();
     };
 
     window.addEventListener('pointerdown', emitInteraction, { passive: true });
-    window.addEventListener('keydown', emitInteraction);
+    window.addEventListener('keydown', emitInteraction, true);
     window.addEventListener('wheel', emitInteraction, { passive: true });
 
     return () => {
       window.removeEventListener('pointerdown', emitInteraction);
-      window.removeEventListener('keydown', emitInteraction);
+      window.removeEventListener('keydown', emitInteraction, true);
       window.removeEventListener('wheel', emitInteraction);
     };
   }, []);
@@ -1712,10 +1447,11 @@ export default function App() {
     () => buildDashboardSelectionModel({
       allMangas: dashboardMangas,
       favorites: dashboardFavorites,
+      recommendations: recommendations?.entries,
       persisted: payload?.persisted ?? {},
       ui
     }),
-    [dashboardFavorites, dashboardMangas, payload?.persisted, ui]
+    [dashboardFavorites, dashboardMangas, recommendations, payload?.persisted, ui]
   );
   const kavitaDashboardSelectionIds = useMemo(() => {
     const seen = new Set();
@@ -1778,9 +1514,10 @@ export default function App() {
         || findManga({ allMangas: selectableMangas }, entry.mangaContentId || entry.mangaId);
       if (!manga) return null;
 
-      const chapter = entry.chapterContentId || entry.chapterId
-        ? (manga.chapters || []).find((item) => matchesEntityReference(item, entry.chapterContentId || entry.chapterId)) || null
-        : null;
+      const chapters = manga.chapters || [];
+      const chapter = chapters.find((item) => item.id === entry.chapterId)
+        || chapters.find((item) => matchesEntityReference(item, entry.chapterContentId || entry.chapterId))
+        || null;
 
       return {
         key: entry.id,
@@ -1893,7 +1630,13 @@ export default function App() {
 
   const maintenanceCount = maintenanceIssues.totalCount || 0;
 
+  const smartCollectionMangas = useMemo(() => (library.allMangas || []).filter((manga) => !manga.categoryHidden), [library.allMangas]);
+  const manualCollectionMangas = useMemo(
+    () => interfaceMode === 'sawa' && activeScreen === 'collections' ? projectCanonicalMangas(library.allMangas, workGroups) : [],
+    [interfaceMode, activeScreen, library.allMangas, workGroups]
+  );
   const kavitaCollectionShowcase = useMemo(() => {
+    if (interfaceMode !== 'kavita') return [];
     const persisted = payload?.persisted ?? {};
     const mangaById = new Map((library.allMangas || []).map((manga) => [manga.id, manga]));
     const manual = Object.values(persisted.collections || {}).map((collection) => {
@@ -1901,11 +1644,11 @@ export default function App() {
       return { ...collection, mangas };
     });
     const smart = Object.values(persisted.smartCollections || {}).map((collection) => {
-      const mangas = resolveSmartCollection(library.allMangas || [], collection, persisted);
+      const mangas = resolveSmartCollection(smartCollectionMangas, collection);
       return { ...collection, isSmart: true, mangas, mangaIds: mangas.map((manga) => manga.id) };
     });
     return [...manual, ...smart];
-  }, [library.allMangas, payload?.persisted]);
+  }, [interfaceMode, library.allMangas, smartCollectionMangas, payload?.persisted?.collections, payload?.persisted?.smartCollections]);
 
   const currentManga = activeView.mangaId ? findManga(entityLibrary, activeView.mangaId) : null;
   const currentChapterData = activeView.chapterId && currentManga
@@ -1921,12 +1664,27 @@ export default function App() {
         return {
           ...currentChapterData.chapter,
           pages: resolvedPages,
+          pageError: !resolvedPages?.length && chapterPageFailure?.id === currentChapterData.chapter.id
+            ? chapterPageFailure.message : null,
           pageCount: Array.isArray(resolvedPages) && resolvedPages.length > 0
             ? resolvedPages.length
             : currentChapterData.chapter.pageCount
         };
       })()
     : null;
+
+  useEffect(() => {
+    const target = readerReturnFocusRef.current;
+    if (!target || target.tabId !== activeTabId || activeView.screen !== 'preview') return undefined;
+    const frame = requestAnimationFrame(() => {
+      const thumbnail = document.querySelector(`[data-reader-return-page="${target.pageIndex}"]`)
+        || document.querySelector('[data-reader-return-page]');
+      if (!thumbnail) return;
+      thumbnail.focus({ preventScroll: true });
+      readerReturnFocusRef.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeTabId, activeView.screen, resolvedChapter?.pages?.length]);
 
   const currentMangaAnnotations = useMemo(
     () => (currentManga ? (payload?.persisted?.annotations?.[currentManga.id] ?? []) : []),
@@ -1985,21 +1743,19 @@ export default function App() {
     if (!(activeView.screen === 'preview' || activeView.screen === 'reader')) return;
     if (chapterPagesCache[currentChapterData.chapter.id]) return;
 
-    let disposed = false;
-    window.mangaAPI.getChapterPages(currentChapterData.chapter.path).then((pages) => {
-      if (disposed) return;
-      setChapterPagesCache((prev) => (prev[currentChapterData.chapter.id] ? prev : {
-        ...prev,
-        [currentChapterData.chapter.id]: pages
-      }));
+    const activeChapter = currentChapterData.chapter;
+    const archive = isArchiveChapter(activeChapter);
+    if (archive) setChapterPageFailure(null);
+    const onPages = (pages) => {
+      cacheChapterPages(activeChapter.id, pages);
 
       if (Array.isArray(pages) && pages.length > 0) {
         setPayload((prev) => {
           if (!prev?.library) return prev;
           const nextPageCount = pages.length;
           const applyMangaUpdate = (manga) => {
-            if (!manga?.chapters?.some((chapter) => chapter.id === currentChapterData.chapter.id)) return manga;
-            const chapters = manga.chapters.map((chapter) => chapter.id === currentChapterData.chapter.id
+            if (!manga?.chapters?.some((chapter) => chapter.id === activeChapter.id)) return manga;
+            const chapters = manga.chapters.map((chapter) => chapter.id === activeChapter.id
               ? { ...chapter, pageCount: nextPageCount }
               : chapter);
             return buildMangaAggregate({
@@ -2023,14 +1779,15 @@ export default function App() {
           };
         });
       }
-    }).catch(() => {
-      // Un échec de préchargement ne doit pas casser l'écran.
-    });
-
-    return () => {
-      disposed = true;
     };
-  }, [activeView.screen, currentChapterData.chapter?.id, currentChapterData.chapter?.path, chapterPagesCache[currentChapterData.chapter?.id]]);
+    const onError = (error) => {
+      if (archive) setChapterPageFailure({
+        id: activeChapter.id,
+        message: describeArchiveError(error)
+      });
+    };
+    return requestChapterPages(window.mangaAPI, activeChapter, { diagnostics: true, onPages, onError });
+  }, [activeView.screen, currentChapterData.chapter?.id, currentChapterData.chapter?.path, chapterPagesCache[currentChapterData.chapter?.id], cacheChapterPages]);
 
   const tabContents = useMemo(() => tabs.map((tab) => {
     const view = getTabView(tab);
@@ -2322,6 +2079,9 @@ export default function App() {
   }
 
   function pushViewToActive(nextView) {
+    if (activeView.screen === 'preview' && nextView.screen === 'reader') {
+      readerPreviewOriginsRef.current.set(activeTabId, { chapterId: activeView.chapterId, pageIndex: nextView.pageIndex });
+    }
     captureCurrentViewScroll();
     setTabs((prev) => prev.map((tab) => {
       if (tab.id !== activeTabId) return tab;
@@ -2343,6 +2103,18 @@ export default function App() {
   }
 
   async function popActiveView() {
+    if (activeView.screen === 'reader') {
+      pauseReaderForNavigation();
+      const previous = activeTab.stack.at(-2);
+      if (previous?.screen === 'preview') {
+        const origin = readerPreviewOriginsRef.current.get(activeTabId);
+        readerReturnFocusRef.current = {
+          tabId: activeTabId,
+          pageIndex: previous.chapterId === origin?.chapterId ? origin.pageIndex : 0
+        };
+      }
+      readerPreviewOriginsRef.current.delete(activeTabId);
+    }
     await flushReaderSession();
     captureCurrentViewScroll();
     setTabs((prev) => prev.map((tab) => {
@@ -2366,12 +2138,14 @@ export default function App() {
   }
 
   async function openNewLibraryTab(options = {}) {
+    if (activeView.screen === 'reader' && options.activate !== false) pauseReaderForNavigation();
     await flushReaderSession();
     openNewTab(normalizeView(), [], options);
   }
 
   async function switchWorkspace(workspaceId) {
     if (!workspaceId || workspaceId === activeWorkspaceId) return;
+    if (activeView.screen === 'reader') pauseReaderForNavigation();
     await flushReaderSession();
     captureCurrentViewScroll();
     setActiveWorkspaceId(workspaceId);
@@ -2537,6 +2311,8 @@ export default function App() {
   }
 
   async function closeTab(tabId) {
+    readerPreviewOriginsRef.current.delete(tabId);
+    if (tabId === activeTabId && activeView.screen === 'reader') pauseReaderForNavigation();
     await flushReaderSession();
     captureCurrentViewScroll();
     if (tabs.length === 1) {
@@ -2561,6 +2337,7 @@ export default function App() {
 
   async function handleSelectTab(tabId) {
     if (tabId === activeTabId) return;
+    if (activeView.screen === 'reader') pauseReaderForNavigation();
     await flushReaderSession();
     captureCurrentViewScroll();
     setActiveTabId(tabId);
@@ -2827,20 +2604,18 @@ export default function App() {
       return { screen: 'library', mangaId: null, chapterId: null, pageIndex: 0, readerState: null };
     }
 
-    const resumeProgress = manga.lastProgress ?? null;
-    const chapterId = resumeProgress?.chapterId
-      ?? manga.chapters?.find((chapter) => !chapter.isRead)?.id
-      ?? manga.chapters?.[0]?.id
-      ?? null;
-
-    if (!chapterId) {
+    const chapter = selectResumeChapter(manga);
+    if (!chapter) {
       return { screen: 'manga', mangaId, chapterId: null, pageIndex: 0, readerState: null };
     }
 
-    return buildReaderViewForChapter(mangaId, chapterId, resumeProgress?.pageIndex ?? 0, 'normal');
+    return buildReaderViewForChapter(mangaId, chapter.id, chapter.progress?.pageIndex ?? 0, 'normal');
   }, [buildReaderViewForChapter, entityLibrary]);
 
   const isCurrentTabIncognito = Boolean(activeTab?.incognito);
+  const visionAllowed = Boolean(currentManga && !currentManga.categoryHidden && !currentManga.isPrivate
+    && !visiblePrivateIds.has(currentManga.id) && !isCurrentTabIncognito && !activeTab?.searchPrivate && panicSession !== 'panic');
+  const editionCatalogAllowed = !isCurrentTabIncognito && activeScreen !== 'vault' && !visiblePrivateIds.has(currentManga?.id);
 
   const isMangaPrivate = useCallback((mangaRef) => {
     const manga = findManga({ allMangas: selectableMangas }, mangaRef);
@@ -2868,7 +2643,7 @@ export default function App() {
   const findNextChapterCandidate = useCallback((mangaRef, chapterRef = null) => {
     const manga = findManga(entityLibrary, mangaRef);
     if (!manga) return null;
-    const chapters = sortChaptersForNextCandidate(Array.isArray(manga.chapters) ? manga.chapters : []);
+    const chapters = manga.chapters || [];
     if (!chapters.length) return null;
     if (!chapterRef) {
       return chapters.find((chapter) => !chapter.isRead) || chapters[0] || null;
@@ -2888,7 +2663,7 @@ export default function App() {
       : null;
     return {
       mangaId: manga.contentId || manga.id,
-      chapterId: chapter?.contentId || chapter?.id || null,
+      chapterId: chapter?.id || chapter?.locationId || chapter?.contentId || null,
       source,
       pinned: Boolean(extra.pinned),
       deferredUntil: extra.deferredUntil || null
@@ -2898,7 +2673,7 @@ export default function App() {
   const buildNextQueueDraft = useCallback((mangaRef, chapterRef = null, source = 'next-engine') => {
     const nextChapter = findNextChapterCandidate(mangaRef, chapterRef);
     if (nextChapter) {
-      return buildQueueDraft(mangaRef, nextChapter.contentId || nextChapter.id, source);
+      return buildQueueDraft(mangaRef, nextChapter.id, source);
     }
     const manga = findManga(entityLibrary, mangaRef);
     if (!manga) return null;
@@ -2907,7 +2682,7 @@ export default function App() {
     if (currentIndex >= 0 && currentIndex < sameCategory.length - 1) {
       const nextManga = sameCategory[currentIndex + 1];
       const nextUnreadChapter = findNextChapterCandidate(nextManga.id);
-      return buildQueueDraft(nextManga.contentId || nextManga.id, nextUnreadChapter?.contentId || nextUnreadChapter?.id || null, source);
+      return buildQueueDraft(nextManga.contentId || nextManga.id, nextUnreadChapter?.id || null, source);
     }
     return null;
   }, [buildQueueDraft, entityLibrary, findNextChapterCandidate, selectableMangas]);
@@ -4077,7 +3852,7 @@ export default function App() {
     if (!raw) return;
     await handleUpsertQueueItem({
       mangaId: raw.mangaContentId || raw.mangaId,
-      chapterId: raw.chapterContentId || raw.chapterId || null,
+      chapterId: item.chapter?.id || raw.chapterId || raw.chapterContentId || null,
       source: item.displaySource || raw.displaySource || 'manual',
       pinned: !Boolean(raw.pinned),
       deferredUntil: raw.deferredUntil || null
@@ -4198,27 +3973,30 @@ export default function App() {
 
   function commitReaderTabProgress(progressPayload, meta = {}) {
     const targetTabId = meta.tabId || activeTabId;
-    setTabs((prev) => prev.map((tab) => {
-      if (tab.id !== targetTabId) return tab;
-      const stack = [...tab.stack];
-      const topIndex = stack.length - 1;
-      const topView = stack[topIndex];
-      if (!topView || topView.screen !== 'reader' || topView.chapterId !== progressPayload.chapterId) return tab;
-      const settledReaderIntent = topView.readerIntent
-        ? {
-            ...topView.readerIntent,
-            kind: 'normal',
-            pageIndex: Math.max(0, Math.floor(Number(progressPayload.pageIndex) || 0))
-          }
-        : null;
-      stack[topIndex] = normalizeView({
-        ...topView,
-        pageIndex: progressPayload.pageIndex,
-        readerState: sanitizeReaderState(progressPayload),
-        readerIntent: settledReaderIntent,
-        readerNotice: null
+    const targetWorkspaceId = meta.workspaceId || activeWorkspaceId;
+    setWorkspaces((prev) => prev.map((workspace) => {
+      if (workspace.id !== targetWorkspaceId) return workspace;
+      const tabs = workspace.tabs.map((tab) => {
+        if (tab.id !== targetTabId) return tab;
+        const topView = tab.stack.at(-1);
+        if (topView?.screen !== 'reader' || topView.chapterId !== progressPayload.chapterId) return tab;
+        const settledReaderIntent = topView.readerIntent
+          ? {
+              ...topView.readerIntent,
+              kind: 'normal',
+              pageIndex: Math.max(0, Math.floor(Number(progressPayload.pageIndex) || 0))
+            }
+          : null;
+        const nextView = normalizeView({
+          ...topView,
+          pageIndex: progressPayload.pageIndex,
+          readerState: sanitizeReaderState(progressPayload),
+          readerIntent: settledReaderIntent,
+          readerNotice: null
+        });
+        return { ...tab, stack: [...tab.stack.slice(0, -1), nextView] };
       });
-      return { ...tab, stack };
+      return { ...workspace, tabs };
     }));
   }
 
@@ -4235,10 +4013,12 @@ export default function App() {
   function handleUpdateProgress(progressPayload) {
     const meta = {
       tabId: activeTabId,
+      workspaceId: activeWorkspaceId,
       incognito: Boolean(activeTab?.incognito)
     };
     commitReaderTabProgress(progressPayload, meta);
     if (meta.incognito) return;
+    const persistedProgress = { ...progressPayload, tabId: meta.tabId, workspaceId: meta.workspaceId, eventId: crypto.randomUUID() };
     const now = new Date().toISOString();
     void optimisticMutationManagerRef.current.execute({
       key: `progress:${progressPayload.chapterId}`,
@@ -4247,7 +4027,7 @@ export default function App() {
       captureInverse: (current) => captureReaderProgressSnapshot(current, progressPayload),
       captureApplied: (current) => captureReaderProgressSnapshot(current, progressPayload),
       rollback: (current, inverse) => restoreReaderProgressSnapshot(current, inverse),
-      persist: () => window.mangaAPI.updateProgressLight(progressPayload)
+      persist: () => window.mangaAPI.updateProgressLight(persistedProgress)
     });
   }
 
@@ -4274,8 +4054,9 @@ export default function App() {
   }
 
   function handleKavitaProgress(progressPayload) {
-    readerSessionStoreRef.current.stageProgress(progressPayload, {
+    readerSessionStoreRef.current.stageProgress({ ...progressPayload, tabId: activeTabId, workspaceId: activeWorkspaceId, eventId: crypto.randomUUID() }, {
       tabId: activeTabId,
+      workspaceId: activeWorkspaceId,
       incognito: Boolean(activeTab?.incognito),
       profile: 'kavita'
     });
@@ -4760,10 +4541,13 @@ export default function App() {
       blocked={queueDisabled}
     />
   );
-  const sourcesView = activeView.screen === 'library' && activeScreen === 'sources' && webSourcesEnabled ? (
+  const sourcesView = activeView.screen === 'library' && activeScreen === 'sources' ? (
     <Suspense fallback={<LazyPanelPlaceholder label="Chargement du centre Sources web..." />}>
       <SourcesView
+        key={activeTabId}
         plugin={webSourcesPlugin}
+        webSourcesEnabled={webSourcesEnabled}
+        connectedAllowed={!activeTab?.incognito && !activeTab?.searchPrivate && panicSession !== 'panic'}
         section={sourcesSection}
         categories={visibleCategories}
         defaultCategoryId={payload?.persisted?.plugins?.lastSourceImportCategoryId || selectedCategoryId || visibleCategories[0]?.id || ''}
@@ -4772,6 +4556,7 @@ export default function App() {
         linkedSeries={payload?.sources?.linkedSeries ?? []}
         initialScrollTop={activeInitialScrollTop}
         onSectionChange={setSourcesSection}
+        onOpenLinked={(mangaId) => handleOpenSourceSeriesForManga(findManga(library, mangaId))}
         onImported={async () => {
           try {
             await refreshWith(window.mangaAPI.bootstrap());
@@ -4784,6 +4569,9 @@ export default function App() {
       />
     </Suspense>
   ) : null;
+
+  const readerInputBlocked = Boolean(settingsOpen || commandPaletteOpen || readingQueueOpen || contextMenu
+    || textPromptState.open || interfaceTransitioning || panicSession === 'panic');
 
   if (interfaceMode === 'kavita') {
     const kavitaModel = {
@@ -4799,9 +4587,16 @@ export default function App() {
       annotations: currentMangaAnnotations,
       collections: allCollections,
       collectionShowcase: kavitaCollectionShowcase,
+      recommendations,
+      showRecommendations,
+      showReadingStatistics,
+      statisticsViewKey: dashboardViewKey,
+      smartCollectionMangas,
+      requestedCollectionId,
       tags: allTags,
       maintenanceIssues,
       maintenanceStats,
+      namingLibrary: !isCurrentTabIncognito ? library : null,
       identitySuggestions: payload?.persisted?.identitySuggestions ?? [],
       identityBusy,
       workbenchMangas: workbenchQueueMangas,
@@ -4832,6 +4627,8 @@ export default function App() {
         collections: allCollections
       },
       settingsOpen,
+      readerInputBlocked,
+      visionAllowed,
       queueCount,
       queueOpen: readingQueueOpen,
       queueDisabled,
@@ -4840,6 +4637,7 @@ export default function App() {
       selectionHiddenCount: selectionSummary.hiddenCount,
       bulkTrashJobStatus,
       webSourcesEnabled,
+      editionCatalogAllowed,
       sourcesView,
       actions: {
         onToggleQueue: toggleReadingQueue,
@@ -4856,6 +4654,8 @@ export default function App() {
         onResumeMangaIncognito: (mangaId) => resumeMangaInNewTab(mangaId, { incognito: true }),
         onOpenSourceSeries: handleOpenSourceSeriesForManga,
         onResumeManga: resumeMangaInCurrentTab,
+        onSaveSmartCollection: handleSaveSmartCollection,
+        onDeleteSmartCollection: handleDeleteSmartCollection,
         onOpenChapter: openChapterInCurrentTab,
         onOpenChapterInNewTab: openChapterInNewTab,
         onOpenChapterIncognito: (mangaId, chapterId, pageIndex = 0) => openChapterInNewTab(
@@ -4878,6 +4678,7 @@ export default function App() {
           replaceActiveView(buildReaderViewForChapter(currentChapterData.manga?.id, chapterId, 0, intentKind));
         },
         onUpdateProgress: handleKavitaProgress,
+        onPrefetchChapterPages: cacheChapterPages,
         onReaderSettingsChange: handleKavitaReaderSettings,
         onAddAnnotation: handleAddAnnotation,
         onDeleteAnnotation: handleDeleteAnnotation,
@@ -5135,7 +4936,7 @@ export default function App() {
           maintenanceCount={maintenanceCount}
           workbenchCount={workbenchQueueMangas.length}
           vaultCount={visibleVaultCount}
-          showSources={webSourcesEnabled}
+          showSources
           sidebarSections={sidebarSections}
           sidebarHiddenSections={sidebarHiddenSections}
           sidebarPins={sidebarPins}
@@ -5209,6 +5010,10 @@ export default function App() {
             <Dashboard
               allMangas={dashboardMangas}
               favorites={dashboardFavorites}
+              recommendations={recommendations}
+              showRecommendations={showRecommendations}
+              showReadingStatistics={showReadingStatistics}
+              statisticsViewKey={dashboardViewKey}
               persisted={payload?.persisted ?? {}}
               ui={ui}
               onOpenManga={stableOpenManga}
@@ -5246,9 +5051,11 @@ export default function App() {
                   foilEnabled={ui.foilEnabled !== false}
                   foilIntensity={Number(ui.foilIntensity ?? 28)}
                   adaptiveVisualEffects={ui.adaptiveVisualEffects !== false}
-                  allMangas={projectCanonicalMangas(library.allMangas, workGroups)}
+                  allMangas={manualCollectionMangas}
+                  smartMangas={smartCollectionMangas}
                   persisted={payload?.persisted ?? {}}
                   onOpenManga={stableOpenManga}
+                  onResumeManga={resumeMangaInCurrentTab}
                   onOpenMangaInBackgroundTab={stableOpenMangaInBackgroundTab}
                   initialScrollTop={activeInitialScrollTop}
                   initialScrollPosition={activeInitialScrollPosition}
@@ -5278,6 +5085,7 @@ export default function App() {
             {activeView.screen === 'library' && activeScreen === 'maintenance' && (
               <Suspense fallback={<LazyPanelPlaceholder label="Chargement de l entretien..." />}>
                 <MaintenanceView
+                  namingLibrary={!isCurrentTabIncognito ? library : null}
                   initialScrollTop={activeInitialScrollTop}
                   scrollKey={activeScrollKey}
                   onScrollPositionChange={handleViewScrollPositionChange}
@@ -5402,6 +5210,7 @@ export default function App() {
             <MangaDetailView
               visualVariant={visualVariant}
               manga={currentManga}
+              editionCatalogAllowed={editionCatalogAllowed}
               allTags={payload?.persisted?.tags ?? {}}
               allCollections={allCollections}
               annotations={currentMangaAnnotations}
@@ -5469,12 +5278,13 @@ export default function App() {
 
           {activeView.screen === 'reader' && currentChapterData.manga && resolvedChapter && (
             <ReaderView
-              key={`${activeTab.id}:${currentChapterData.manga.contentId || currentChapterData.manga.id}:${resolvedChapter.contentId || resolvedChapter.id}:${activeView.readerIntent?.token || 'restored'}`}
+              key={`${activeTab.id}:${currentChapterData.manga.id}:${resolvedChapter.id}:${activeView.readerIntent?.token || 'restored'}`}
               manga={currentChapterData.manga}
               chapter={resolvedChapter}
               chapters={currentChapterData.manga.chapters ?? []}
               annotations={payload?.persisted?.annotations?.[currentChapterData.manga.id] ?? []}
               experimentalFeatures={ui.experimental ?? {}}
+              visionAllowed={visionAllowed}
               focusToken={activeTab.id}
               initialPageIndex={activeView.pageIndex}
               initialReaderState={sanitizeReaderState(activeView.readerState)}
@@ -5485,10 +5295,15 @@ export default function App() {
               preferredZoom={ui.readerZoom ?? 1}
               autoHideUI={readerFocusActive || !!ui.autoHideReaderUI}
               autoNextChapter={Boolean(ui.autoNextChapter)}
+              playbackSettings={ui}
+              onPlaybackSettingsChange={handleUpdateSettings}
+              shortcuts={keyboardShortcuts}
+              inputBlocked={readerInputBlocked}
               controlsHideMs={Number(ui.readerControlsHideMs ?? 3000)}
               visualVariant={visualVariant}
               onExit={handleReaderExit}
               onOpenChapter={(chapterId, intentKind = 'normal') => replaceActiveView(buildReaderViewForChapter(currentChapterData.manga.id, chapterId, 0, intentKind))}
+              onPrefetchChapterPages={cacheChapterPages}
               onUpdateProgress={handleUpdateProgress}
               onAddAnnotation={handleAddAnnotation}
               onDeleteAnnotation={handleDeleteAnnotation}

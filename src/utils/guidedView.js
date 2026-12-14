@@ -12,6 +12,31 @@ function sortPanelsForReading(panels) {
   });
 }
 
+export function orderVisionPanels(panels, direction = 'ltr') {
+  const acrossPage = direction === 'rtl' ? -1 : 1;
+  function splitInGutter(items, start, size, order) {
+    const sorted = [...items].sort((a, b) => a[start] - b[start]);
+    let edge = sorted[0][start] + sorted[0][size];
+    for (let index = 1; index < sorted.length; index += 1) {
+      const current = sorted[index];
+      if (current[start] - edge >= 0.6) {
+        const partitions = [sorted.slice(0, index), sorted.slice(index)];
+        return (order < 0 ? partitions.reverse() : partitions).flatMap(walk);
+      }
+      edge = Math.max(edge, current[start] + current[size]);
+    }
+    return null;
+  }
+  function walk(items) {
+    if (items.length < 2) return items;
+    return splitInGutter(items, 'y', 'height', 1)
+      || splitInGutter(items, 'x', 'width', acrossPage)
+      || [...items].sort((a, b) => Math.round(a.y / 5) - Math.round(b.y / 5)
+        || acrossPage * (a.x - b.x) || a.y - b.y);
+  }
+  return walk(panels);
+}
+
 function createPanelId() {
   return `panel-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }

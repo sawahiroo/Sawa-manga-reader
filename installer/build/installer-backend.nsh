@@ -15,8 +15,6 @@ Var SawaShortcutDesktop
 Var SawaShortcutStartMenu
 Var SawaShortcutAutostart
 Var SawaNoShortcuts
-Var SawaComponentAssoc
-Var SawaComponentContext
 Var SawaExePath
 Var SawaScopeArg
 
@@ -44,27 +42,46 @@ Var SawaScopeArg
 !macroend
 !define SawaTask "!insertmacro SawaTask"
 
-!macro ReadOption _params _flag _var _fallback
-  ${GetOptions} ${_params} "${_flag}" ${_var}
-  ${If} ${Errors}
-    ClearErrors
-    StrCpy ${_var} "${_fallback}"
-  ${EndIf}
+!macro ReadOption _count _flag _var _fallback
+  StrCpy ${_var} "${_fallback}"
+  StrLen $R4 "${_flag}"
+  StrCpy $R1 0
+  ${While} $R1 < ${_count}
+    ${StdUtils.ParameterStr} $R2 $R1
+    StrCpy $R3 $R2 $R4
+    ${If} $R3 == "${_flag}"
+      StrCpy ${_var} $R2 "" $R4
+      ${ExitWhile}
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+  ${EndWhile}
 !macroend
 !define ReadOption "!insertmacro ReadOption"
 
-!macro RegisterMangaExtension _ext
-  WriteRegStr SHELL_CONTEXT "Software\Classes\.${_ext}" "" "SawaMangaArchive"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\SawaMangaArchive" "" "Sawa Manga Archive"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\SawaMangaArchive\DefaultIcon" "" "$SawaExePath,0"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\SawaMangaArchive\shell" "" "open"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\SawaMangaArchive\shell\open" "" "Open with Sawa"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\SawaMangaArchive\shell\open\command" "" "$\"$SawaExePath$\" $\"%1$\""
+!macro RemoveLegacyMangaExtension _ext
+  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${_ext}" ""
+  ${If} $R0 == "SawaMangaArchive"
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\.${_ext}" ""
+  ${EndIf}
 !macroend
-!define RegisterMangaExtension "!insertmacro RegisterMangaExtension"
+
+!macro RemoveLegacyShellRegistrations
+  !insertmacro RemoveLegacyMangaExtension "cbz"
+  !insertmacro RemoveLegacyMangaExtension "cbr"
+  !insertmacro RemoveLegacyMangaExtension "cb7"
+  !insertmacro RemoveLegacyMangaExtension "pdf"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\SawaMangaArchive"
+  ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\sawa\shell\open\command" ""
+  ${If} $R0 == "$\"$SawaExePath$\" $\"%1$\""
+    DeleteRegKey SHELL_CONTEXT "Software\Classes\sawa"
+  ${EndIf}
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Directory\shell\SawaMangaLibrary"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Directory\Background\shell\SawaMangaLibrary"
+!macroend
 
 !macro customInit
-  ${GetParameters} $R0
+  ; Read parsed argv so quoted values from Electron survive Windows process creation.
+  ${StdUtils.ParameterCnt} $R0
 
   ${ReadOption} $R0 "/LOG=" $SawaLogFile "$TEMP\sawa-backend.log"
   ${ReadOption} $R0 "/UIBUNDLE=" $SawaUiBundle ""
@@ -73,9 +90,8 @@ Var SawaScopeArg
   ${ReadOption} $R0 "/SC_DESKTOP=" $SawaShortcutDesktop "1"
   ${ReadOption} $R0 "/SC_STARTMENU=" $SawaShortcutStartMenu "1"
   ${ReadOption} $R0 "/SC_AUTOSTART=" $SawaShortcutAutostart "0"
-  ${ReadOption} $R0 "/COMP_ASSOC=" $SawaComponentAssoc "1"
-  ${ReadOption} $R0 "/COMP_CTX=" $SawaComponentContext "0"
   ${ReadOption} $R0 "/NOSHORTCUTS=" $SawaNoShortcuts "0"
+  ${ReadOption} $R0 "/D=" $INSTDIR "$INSTDIR"
 
   StrCpy $SawaExePath "$INSTDIR\Sawa Manga Library.exe"
   ${If} $installMode == "all"
@@ -101,44 +117,16 @@ Var SawaScopeArg
   ${SawaTask} "Runtime Suwayomi"
   ${SawaLog} "Installing: vendor\suwayomi\Suwayomi-Server.jar"
   ${SawaProgress} 62
-  ${SawaLog} "Installing: vendor\jre21"
   ${SawaProgress} 72
 
-  ${SawaTask} "Registre & protocoles"
+  ${SawaTask} "Registre"
   ${SawaLog} "Registry: SHELL_CONTEXT\Software\Sawa\Setup\InstallDir = $INSTDIR"
   WriteRegStr SHELL_CONTEXT "Software\Sawa\Setup" "InstallDir" "$INSTDIR"
   WriteRegStr SHELL_CONTEXT "Software\Sawa\Setup" "Version" "${VERSION}"
   WriteRegStr SHELL_CONTEXT "Software\Sawa\Setup" "LibraryPath" "$SawaLibraryPath"
   WriteRegStr SHELL_CONTEXT "Software\Sawa\Setup" "Scope" "$SawaScopeArg"
 
-  WriteRegStr SHELL_CONTEXT "Software\Classes\sawa" "" "URL:Sawa Protocol"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\sawa" "URL Protocol" ""
-  WriteRegStr SHELL_CONTEXT "Software\Classes\sawa\DefaultIcon" "" "$SawaExePath,0"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\sawa\shell\open\command" "" "$\"$SawaExePath$\" $\"%1$\""
-  ${SawaLog} "Registry: protocole sawa:// enregistre"
-
-  ${If} $SawaComponentAssoc == "1"
-    ${RegisterMangaExtension} "cbz"
-    ${RegisterMangaExtension} "cbr"
-    ${RegisterMangaExtension} "cb7"
-    ${RegisterMangaExtension} "pdf"
-    ${SawaLog} "Registry: associations .cbz .cbr .cb7 .pdf"
-  ${Else}
-    DeleteRegKey SHELL_CONTEXT "Software\Classes\SawaMangaArchive"
-  ${EndIf}
-
-  ${If} $SawaComponentContext == "1"
-    WriteRegStr SHELL_CONTEXT "Software\Classes\Directory\shell\SawaMangaLibrary" "" "Ouvrir avec Sawa"
-    WriteRegStr SHELL_CONTEXT "Software\Classes\Directory\shell\SawaMangaLibrary" "Icon" "$SawaExePath"
-    WriteRegStr SHELL_CONTEXT "Software\Classes\Directory\shell\SawaMangaLibrary\command" "" "$\"$SawaExePath$\" $\"%1$\""
-    WriteRegStr SHELL_CONTEXT "Software\Classes\Directory\Background\shell\SawaMangaLibrary" "" "Ouvrir avec Sawa"
-    WriteRegStr SHELL_CONTEXT "Software\Classes\Directory\Background\shell\SawaMangaLibrary" "Icon" "$SawaExePath"
-    WriteRegStr SHELL_CONTEXT "Software\Classes\Directory\Background\shell\SawaMangaLibrary\command" "" "$\"$SawaExePath$\" $\"%V$\""
-    ${SawaLog} "Registry: menu contextuel Explorateur"
-  ${Else}
-    DeleteRegKey SHELL_CONTEXT "Software\Classes\Directory\shell\SawaMangaLibrary"
-    DeleteRegKey SHELL_CONTEXT "Software\Classes\Directory\Background\shell\SawaMangaLibrary"
-  ${EndIf}
+  !insertmacro RemoveLegacyShellRegistrations
   ${SawaProgress} 80
 
   ${SawaTask} "Raccourcis"
@@ -209,10 +197,7 @@ Var SawaScopeArg
   ${SawaProgress} 20
   ${SawaLog} "Registry: cleanup SHELL_CONTEXT\Software\Sawa"
   DeleteRegKey SHELL_CONTEXT "Software\Sawa"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\sawa"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\SawaMangaArchive"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\Directory\shell\SawaMangaLibrary"
-  DeleteRegKey SHELL_CONTEXT "Software\Classes\Directory\Background\shell\SawaMangaLibrary"
+  !insertmacro RemoveLegacyShellRegistrations
   DeleteRegKey SHELL_CONTEXT "Software\Microsoft\Windows\CurrentVersion\Uninstall\SawaMangaLibrary"
   Delete "$DESKTOP\Sawa Manga Library.lnk"
   Delete "$SMSTARTUP\Sawa Manga Library.lnk"

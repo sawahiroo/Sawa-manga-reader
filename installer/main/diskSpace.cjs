@@ -10,7 +10,7 @@ try {
   // dependency not installed — that's fine in dev
 }
 
-const REQUIRED_GB = 1.82; // bundled total: app.asar + Suwayomi + JRE + locales
+const REQUIRED_GB = 1.82; // includes working space for staging the installer payload
 
 async function getDiskSpace(targetPath) {
   if (!checkDiskSpace) {

@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const { createArchiveEngine } = require('../electron/services/archiveEngine.cjs');
 
 const {
   listCbzImageEntriesSync,
+  loadComicInfoForSource,
   loadComicInfoForSourceSync
 } = require('../electron/services/archive.cjs');
 
@@ -29,7 +31,7 @@ function makeStoredZip(entries) {
     const localHeader = Buffer.alloc(30);
     localHeader.writeUInt32LE(0x04034b50, 0);
     localHeader.writeUInt16LE(20, 4);
-    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(0x0800, 6);
     localHeader.writeUInt16LE(0, 8);
     localHeader.writeUInt16LE(time, 10);
     localHeader.writeUInt16LE(date, 12);
@@ -44,7 +46,7 @@ function makeStoredZip(entries) {
     centralHeader.writeUInt32LE(0x02014b50, 0);
     centralHeader.writeUInt16LE(20, 4);
     centralHeader.writeUInt16LE(20, 6);
-    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(0x0800, 8);
     centralHeader.writeUInt16LE(0, 10);
     centralHeader.writeUInt16LE(time, 12);
     centralHeader.writeUInt16LE(date, 14);
@@ -78,13 +80,13 @@ function makeStoredZip(entries) {
   return Buffer.concat([...localParts, centralDirectory, eocd]);
 }
 
-function writeCbzFixture() {
+function writeCbzFixture(comicInfo = '<ComicInfo><Series>Fast Manga</Series><Title>Chapter 1</Title></ComicInfo>') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-cbz-'));
   tempDirs.push(root);
   const cbzPath = path.join(root, 'Chapter 01.cbz');
   fs.writeFileSync(cbzPath, makeStoredZip([
     { name: '002.png', data: 'two' },
-    { name: 'ComicInfo.xml', data: '<ComicInfo><Series>Fast Manga</Series><Title>Chapter 1</Title></ComicInfo>' },
+    { name: 'ComicInfo.xml', data: comicInfo },
     { name: '001.jpg', data: 'one' }
   ]));
   return cbzPath;
@@ -97,6 +99,47 @@ afterEach(() => {
 });
 
 describe('CBZ archive catalog', () => {
+  it('keeps the existing catalog when the native addon is missing or incompatible', async () => {
+    const fixture = writeCbzFixture();
+    const disabled = createArchiveEngine({ useNative: false, loadBinding: () => { throw new Error('unexpected load'); } });
+    const baseline = await disabled.catalogCbz(fixture);
+    expect(baseline).toEqual({
+      version: 1,
+      backend: 'node',
+      entries: [
+        { fileName: '001.jpg', compressedSize: 3, uncompressedSize: 3 },
+        { fileName: '002.png', compressedSize: 3, uncompressedSize: 3 }
+      ]
+    });
+    const missing = createArchiveEngine({ useNative: true, loadBinding: () => { throw new Error('missing'); } });
+    const incompatible = createArchiveEngine({
+      useNative: true, loadBinding: () => ({ apiVersion: () => 99, catalog: () => [] })
+    });
+    await expect(missing.catalogCbz(fixture)).resolves.toEqual({ ...baseline, nativeError: 'NATIVE_UNAVAILABLE' });
+    await expect(incompatible.catalogCbz(fixture)).resolves.toEqual({ ...baseline, nativeError: 'NATIVE_INCOMPATIBLE' });
+  });
+
+  it.skipIf(process.env.SAWA_TEST_NATIVE_ARCHIVE !== '1')('runs the compiled binding on Unicode and corrupt fixtures', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sawa-native-node-'));
+    tempDirs.push(root);
+    const fixture = path.join(root, 'Chapitre 日本語.cbz');
+    fs.writeFileSync(fixture, makeStoredZip([
+      { name: '日本語/10.png', data: 'ten' },
+      { name: '日本語/2.jpg', data: 'two' },
+      { name: 'ComicInfo.xml', data: '<ComicInfo />' }
+    ]));
+    const nodeEngine = createArchiveEngine({ useNative: false });
+    const nativeEngine = createArchiveEngine({ useNative: true });
+    const baseline = await nodeEngine.catalogCbz(fixture);
+    await expect(nativeEngine.catalogCbz(fixture)).resolves.toEqual({ ...baseline, backend: 'native' });
+    expect(baseline.entries.map((entry) => entry.fileName)).toEqual(['日本語/2.jpg', '日本語/10.png']);
+    const invalid = path.join(root, 'truncated.cbz');
+    fs.writeFileSync(invalid, fs.readFileSync(fixture).subarray(0, 50));
+    await expect(nativeEngine.catalogCbz(invalid)).resolves.toMatchObject({
+      version: 1, backend: 'node', nativeError: 'ARCHIVE_CORRUPT', entries: []
+    });
+  });
+
   it('lists images and reads ComicInfo without reading the full archive buffer', () => {
     const cbzPath = writeCbzFixture();
     const originalReadFileSync = fs.readFileSync;
@@ -116,5 +159,18 @@ describe('CBZ archive catalog', () => {
     } finally {
       fs.readFileSync = originalReadFileSync;
     }
+  });
+
+  it('skips oversized ComicInfo files without discarding the chapter images', async () => {
+    const comicInfo = `<ComicInfo><Title>${'A'.repeat(4 * 1024 * 1024)}</Title></ComicInfo>`;
+    const cbzPath = writeCbzFixture(comicInfo);
+    const sourcePath = path.join(path.dirname(cbzPath), 'Chapter 02');
+    fs.mkdirSync(sourcePath);
+    fs.writeFileSync(path.join(sourcePath, 'ComicInfo.xml'), comicInfo);
+
+    expect(listCbzImageEntriesSync(cbzPath)).toEqual(['001.jpg', '002.png']);
+    expect(loadComicInfoForSourceSync(cbzPath)).toBeNull();
+    expect(loadComicInfoForSourceSync(sourcePath)).toBeNull();
+    await expect(loadComicInfoForSource(cbzPath)).resolves.toBeNull();
   });
 });

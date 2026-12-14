@@ -51,16 +51,13 @@ const MOCK_SCRIPT = [
     p: 42,
   },
   { t: '00:07', c: '', m: '  vendor\\suwayomi\\Suwayomi-Server.jar (124 MB)', p: 54 },
-  { t: '00:09', c: '', m: '  vendor\\jre21\\ (184 MB)', p: 68 },
-  { t: '00:11', c: 'em', m: 'Configuration…', task: 'Registre & protocoles' },
+  { t: '00:11', c: 'em', m: 'Configuration…', task: 'Registre' },
   {
     t: '00:11',
     c: '',
     m: '  HKLM\\Software\\Sawa\\Setup\\InstallDir ← C:\\Program Files\\Sawa...',
     p: 72,
   },
-  { t: '00:12', c: '', m: '  protocole sawa:// enregistré', p: 76 },
-  { t: '00:12', c: '', m: '  associations .cbz .cbr .cb7 .pdf → Sawa', p: 80 },
   { t: '00:13', c: 'em', m: 'Création des raccourcis…', task: 'Raccourcis' },
   { t: '00:13', c: '', m: '  %DESKTOP%\\Sawa Manga Library.lnk', p: 85 },
   {
@@ -114,7 +111,6 @@ export function InstallingPage({ state, dispatch }) {
       scope: state.scope,
       installPath: state.installPath,
       libraryPath: state.libraryPath,
-      components: state.components,
       shortcuts: state.shortcuts,
       startMenu: state.startMenu,
       noShortcuts: state.noShortcuts,
@@ -135,10 +131,7 @@ export function InstallingPage({ state, dispatch }) {
     });
 
     (async () => {
-      const res = await installerAPI.startInstall(opts);
-
-      // Dev/browser fallback: play the mock script.
-      if (!res || res.started === false) {
+      if (!installerAPI.isElectron) {
         let i = 0;
         const tick = () => {
           if (i >= MOCK_SCRIPT.length) {
@@ -153,6 +146,14 @@ export function InstallingPage({ state, dispatch }) {
         };
         const t = setTimeout(tick, 400);
         return () => clearTimeout(t);
+      }
+      try {
+        const result = await installerAPI.startInstall(opts);
+        if (!result?.started) {
+          setError((current) => current || { kind: 'backend', message: "Le programme d’installation n’a pas démarré." });
+        }
+      } catch (failure) {
+        setError({ kind: 'backend', message: String(failure?.message || failure) });
       }
       return undefined;
     })();
@@ -252,7 +253,6 @@ export function InstallingPage({ state, dispatch }) {
               installPath: state.installPath,
               scope: state.scope,
               libraryPath: state.libraryPath,
-              components: state.components,
               shortcuts: state.shortcuts,
               startMenu: state.startMenu,
               noShortcuts: state.noShortcuts,
@@ -276,7 +276,6 @@ export function InstallingPage({ state, dispatch }) {
               installPath: state.installPath,
               scope: state.scope,
               libraryPath: state.libraryPath,
-              components: state.components,
               shortcuts: state.shortcuts,
               startMenu: state.startMenu,
               noShortcuts: state.noShortcuts,

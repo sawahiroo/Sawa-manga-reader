@@ -1369,6 +1369,34 @@ img { display: block; max-width: 100%; }
   overflow-y: auto;
 }
 .settings-drawer.open { transform: translateX(0); }
+
+.profile-settings-form {
+  display: grid;
+  gap: 12px;
+}
+
+.profile-settings-field {
+  display: grid;
+  gap: 4px;
+}
+
+.profile-settings-form input,
+.profile-settings-form select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+
+.profile-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .settings-header,
 .settings-section {
   display: flex;
@@ -5615,6 +5643,21 @@ img { display: block; max-width: 100%; }
   min-height: 0;
 }
 
+.dash-recommendation {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.recommendation-reasons {
+  display: grid;
+  gap: 4px;
+  color: var(--text-soft);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 /* ===== Tag Manager Modal (premium) ===== */
 .tag-modal {
   max-width: 480px;
@@ -7945,6 +7988,15 @@ img { display: block; max-width: 100%; }
   border: 1px dashed color-mix(in srgb, var(--accent) 14%, var(--border));
   background: color-mix(in srgb, var(--bg-elevated-2) 82%, transparent);
   padding: 18px;
+}
+
+.queue-keyboard-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .queue-item-card {
@@ -13930,4 +13982,123 @@ img { display: block; max-width: 100%; }
 @keyframes reader-entry-notice-in {
   from { opacity: 0; transform: translate(-50%, -5px); }
   to { opacity: 1; transform: translate(-50%, 0); }
+}
+.chapter-volume-heading {
+  grid-column: 1 / -1;
+  margin: 0.6rem 0 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.chapter-card-body .chapter-numbering-notice,
+.kv-chapter-caption .chapter-numbering-notice {
+  white-space: normal;
+}
+
+.chapter-numbering-gaps {
+  margin-block: 0 0.8rem;
+  font-size: 0.9rem;
+}
+
+.chapter-numbering-gaps summary {
+  cursor: pointer;
+}
+
+.chapter-completeness {
+  margin-block: 0.75rem;
+}
+
+.chapter-completeness summary {
+  cursor: pointer;
+}
+
+.chapter-completeness-catalog {
+  padding-block: 0.5rem;
+}
+
+.chapter-completeness-catalog button + button {
+  margin-inline-start: 0.5rem;
+}
+
+.chapter-completeness-language {
+  margin-block: 0.5rem;
+}
+
+.chapter-completeness-estimate {
+  display: block;
+  color: var(--text-muted);
+}
+
+.naming-plan {
+  min-width: 0;
+  margin-block: 0.75rem;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 0.75rem;
+}
+
+.naming-plan h2 {
+  margin-top: 0;
+}
+
+.naming-plan-fields, .naming-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.naming-plan-fields {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  margin: 0;
+}
+
+.naming-plan-fields > div {
+  display: grid;
+  gap: 0.25rem;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.naming-plan-fields input, .naming-plan-fields select {
+  width: 100%;
+  min-height: 2.25rem;
+  min-width: 0;
+  color: inherit;
+  background: var(--surface, Canvas);
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 0.35rem;
+  padding: 0.35rem 0.5rem;
+}
+
+.naming-plan-results {
+  overflow: auto;
+  max-height: 24rem;
+  margin-block: 0.75rem;
+}
+
+.naming-plan-results table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.9rem;
+}
+
+.naming-plan-results th, .naming-plan-results td {
+  padding: 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.naming-plan-results small {
+  display: block;
+}
+
+.naming-plan-results ul {
+  margin: 0.3rem 0;
+  padding-inline-start: 1.1rem;
 }

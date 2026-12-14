@@ -1,7 +1,12 @@
-import { memo } from 'react';
+import { lazy, memo, Suspense, useEffect, useState } from 'react';
 import { Database, FolderSearch, Play, RefreshCw, Wrench } from 'lucide-react';
 import { resolveTabOpenIntent } from './tabInteractions.js';
 import CollectionCoverPreview from '../../components/CollectionCoverPreview.jsx';
+import NamingPlanPanel from '../../components/NamingPlanPanel.jsx';
+import RecommendationReasons, { RecommendationStatus } from '../../components/RecommendationReasons.jsx';
+import ReadingStatisticsPanel from '../../components/ReadingStatisticsPanel.jsx';
+
+const SmartCollectionModal = lazy(() => import('../../components/CollectionsView.jsx').then((module) => ({ default: module.SmartCollectionModal })));
 
 function Metric({ label, value }) {
   return <div className="kv-metric"><strong>{value}</strong><span>{label}</span></div>;
@@ -11,8 +16,16 @@ function KavitaToolsView({
   screen,
   library,
   collections = [],
+  recommendations,
+  showRecommendations,
+  showReadingStatistics,
+  statisticsViewKey,
+  smartCollectionMangas,
+  requestedCollectionId,
+  tags,
   maintenanceIssues,
   maintenanceStats,
+  namingLibrary,
   identitySuggestions = [],
   identityBusy = false,
   workbenchMangas = [],
@@ -20,6 +33,9 @@ function KavitaToolsView({
   migrationStatus,
   onOpenManga,
   onOpenMangaInNewTab,
+  onResumeManga,
+  onSaveSmartCollection,
+  onDeleteSmartCollection,
   onContextMenu,
   onForceRescan,
   onRunDeepScan,
@@ -30,9 +46,17 @@ function KavitaToolsView({
   onDecideIdentitySuggestion,
   onOpenSettings
 }) {
-  function openManga(event, mangaId) {
+  const [selectedCollectionId, setSelectedCollectionId] = useState(null);
+  const [editingCollection, setEditingCollection] = useState(null);
+
+  useEffect(() => {
+    setSelectedCollectionId(screen === 'collections' ? requestedCollectionId : null);
+    setEditingCollection(null);
+  }, [screen, requestedCollectionId]);
+
+  function openManga(event, mangaId, openCurrent = onOpenManga) {
     const intent = resolveTabOpenIntent(event, false);
-    if (intent === 'current') onOpenManga?.(mangaId);
+    if (intent === 'current') openCurrent?.(mangaId);
     else onOpenMangaInNewTab?.(mangaId, { activate: intent === 'foreground' });
   }
 
@@ -44,18 +68,67 @@ function KavitaToolsView({
   }
 
   if (screen === 'collections') {
+    const selected = collections.find((collection) => collection.id === selectedCollectionId);
+    const canEdit = selected?.isSmart && !selected.builtIn;
+    const isResume = selected?.id === 'smart-continue';
     return (
       <section className="kv-tool-view">
-        <header className="kv-page-heading"><div><h1>Collections</h1><p>{collections.length} collection(s)</p></div></header>
-        <div className="kv-collection-showcase">
-          {collections.map((collection) => (
-            <article key={collection.id} onContextMenu={(event) => onContextMenu?.(event, { type: 'collection', collection })}>
-              <CollectionCoverPreview collection={collection} mangas={collection.mangas || []} compact />
-              <div><strong>{collection.name}</strong><span>{collection.description || (collection.isSmart ? 'Collection intelligente' : 'Collection locale')}</span></div>
-              <span>{collection.mangaIds?.length || 0} manga(s)</span>
-            </article>
-          ))}
-        </div>
+        <header className="kv-page-heading">
+          <div>
+            <h1>{selected?.name || 'Collections'}</h1>
+            <p>{selected ? selected.description : `${collections.length} collection(s)`}</p>
+          </div>
+          <div className="kv-inline-actions">
+            {selected ? (
+              <button type="button" className="kv-secondary-action" onClick={() => setSelectedCollectionId(null)}>Retour aux collections</button>
+            ) : (
+              <button type="button" className="kv-secondary-action" onClick={() => setEditingCollection({})}>Nouvelle collection intelligente</button>
+            )}
+            {canEdit ? (
+              <>
+                <button type="button" onClick={() => setEditingCollection(selected)}>Modifier</button>
+                <button type="button" onClick={() => {
+                  onDeleteSmartCollection?.(selected.id);
+                  setSelectedCollectionId(null);
+                }}>Supprimer</button>
+              </>
+            ) : null}
+          </div>
+        </header>
+        {selected ? (
+          <div className="kv-flat-list" data-collection-results>
+            {selected.mangas.length === 0 ? <p>Aucun manga dans cette collection.</p> : selected.mangas.map((manga) => (
+              <button key={manga.id} data-manga-id={manga.id} type="button"
+                onClick={(event) => openManga(event, manga.id, isResume ? onResumeManga : onOpenManga)}
+                onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+                onAuxClick={(event) => openMangaOnMiddleClick(event, manga.id)}
+                onContextMenu={(event) => onContextMenu?.(event, { type: 'manga', manga })}>
+                <strong>{manga.displayTitle}</strong>
+                <span>{isResume ? 'Reprendre' : 'Ouvrir'}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="kv-collection-showcase">
+            {collections.map((collection) => (
+              <article key={collection.id} data-collection-id={collection.id} onContextMenu={(event) => onContextMenu?.(event, { type: 'collection', collection })}>
+                <CollectionCoverPreview collection={collection} mangas={collection.mangas || []} compact />
+                <button type="button" className="kv-collection-open" onClick={() => setSelectedCollectionId(collection.id)}>
+                  <strong>{collection.name}</strong>
+                  <span>{collection.mangaIds?.length || 0} manga(s)</span>
+                </button>
+                {collection.description ? <span>{collection.description}</span> : null}
+              </article>
+            ))}
+          </div>
+        )}
+        {editingCollection ? (
+          <Suspense fallback={null}>
+            <SmartCollectionModal initial={editingCollection.id ? editingCollection : null} tags={tags}
+              collections={collections.filter((collection) => !collection.isSmart)} mangas={smartCollectionMangas}
+              onClose={() => setEditingCollection(null)} onSubmit={onSaveSmartCollection} />
+          </Suspense>
+        ) : null}
       </section>
     );
   }
@@ -73,6 +146,7 @@ function KavitaToolsView({
             <Metric label="Latence p95" value={`${maintenanceStats?.diagnostics?.eventLoop?.p95Ms || 0} ms`} />
           ) : null}
         </div>
+        {namingLibrary ? <NamingPlanPanel library={namingLibrary} /> : null}
         <div className="kv-action-table">
           <button type="button" onClick={onForceRescan}><RefreshCw size={17} /><span><strong>Rescan rapide</strong><small>Relit les bibliotheques configurees.</small></span></button>
           <button type="button" onClick={onRunDeepScan}><FolderSearch size={17} /><span><strong>Analyse profonde</strong><small>Recalcule les informations de fichiers.</small></span></button>
@@ -152,6 +226,24 @@ function KavitaToolsView({
         <Metric label="Lectures recentes" value={recentCount} />
         <Metric label="Collections" value={collections.length} />
       </div>
+      {showReadingStatistics ? <ReadingStatisticsPanel key={statisticsViewKey} /> : null}
+      {showRecommendations ? (
+        <section className="kv-recommendations" aria-labelledby="kavita-recommendations-title">
+          <div className="kv-section-heading"><h2 id="kavita-recommendations-title">Suggestions de lecture</h2></div>
+          {recommendations?.entries.length ? (
+            <div className="kv-flat-list">
+              {recommendations.entries.map(({ manga, reasons }) => (
+                <button key={manga.id} data-manga-id={manga.id} type="button"
+                  onClick={(event) => openManga(event, manga.id)}
+                  onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
+                  onAuxClick={(event) => openMangaOnMiddleClick(event, manga.id)}>
+                  <span><strong>{manga.displayTitle}</strong><RecommendationReasons reasons={reasons} /></span>
+                </button>
+              ))}
+            </div>
+          ) : <RecommendationStatus recommendations={recommendations} />}
+        </section>
+      ) : null}
       <div className="kv-section-heading"><h2>Reprendre la lecture</h2></div>
       <div className="kv-flat-list">
         {(library.recents || []).slice(0, 12).map((entry) => (

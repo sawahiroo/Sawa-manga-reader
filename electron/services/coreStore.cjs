@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { createReadingProgressSchema, createReadingProgressStore } = require('./readingProgressStore.cjs');
+const { createProfileStateSchema, createProfileStateStore } = require('./profileStateStore.cjs');
 
 const {
   getStateDir
@@ -13,7 +15,7 @@ try {
   Database = null;
 }
 
-const CORE_SCHEMA_VERSION = 1;
+const CORE_SCHEMA_VERSION = 3;
 const CORE_DB_FILE = 'sawa-core-v2.db';
 
 let singletonStore = null;
@@ -195,11 +197,8 @@ function analyzeLegacySnapshot({ persistedState = {}, library = {} } = {}) {
   };
 }
 
-function initializeSchema(db) {
+function createLegacySchema(db) {
   db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
-
     CREATE TABLE IF NOT EXISTS core_meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -376,12 +375,31 @@ function initializeSchema(db) {
       body
     );
   `);
+}
 
-  db.prepare(`
-    INSERT INTO core_meta (key, value)
-    VALUES ('schema_version', ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value
-  `).run(String(CORE_SCHEMA_VERSION));
+function initializeSchema(db, requestedSchemaVersion) {
+  db.pragma('foreign_keys = ON');
+  const schemaVersion = db.transaction(() => {
+    const hasMetadata = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'core_meta' AND type = 'table'").get();
+    const versionRow = hasMetadata && db.prepare("SELECT value FROM core_meta WHERE key = 'schema_version'").get();
+    const version = Number(versionRow?.value ?? 0);
+    if (!Number.isInteger(version) || version < 0 || version > CORE_SCHEMA_VERSION) {
+      throw new Error('Version du schéma Core incompatible.');
+    }
+    const target = Math.max(version, requestedSchemaVersion);
+    if (version === target) return version;
+    if (version === 0) createLegacySchema(db);
+    if (version < 2 && target >= 2) createReadingProgressSchema(db);
+    if (version < 3 && target >= 3) createProfileStateSchema(db);
+    db.prepare(`
+      INSERT INTO core_meta (key, value)
+      VALUES ('schema_version', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(String(target));
+    return target;
+  }).immediate();
+  db.pragma('journal_mode = WAL');
+  return schemaVersion;
 }
 
 function rowToSeries(row) {
@@ -443,7 +461,7 @@ function normalizeOffset(value) {
   return Math.max(0, Math.floor(number));
 }
 
-function createSqliteCoreStore(db, dbPath) {
+function createSqliteCoreStore(db, dbPath, schemaVersion) {
   const selectSeriesRows = () => db.prepare('SELECT * FROM series ORDER BY sort_title COLLATE NOCASE ASC').all();
   const findSeriesRow = (ref) => db.prepare(`
     SELECT * FROM series
@@ -874,6 +892,8 @@ function createSqliteCoreStore(db, dbPath) {
   return {
     dbPath,
     native: true,
+    readingProgress: schemaVersion >= 2 ? createReadingProgressStore(db) : null,
+    profileState: schemaVersion >= 3 ? createProfileStateStore(db) : null,
     analyzeLegacySnapshot,
     migrateLegacySnapshot,
     getMigrationStatus,
@@ -1044,13 +1064,17 @@ function createMemoryCoreStore(dbPath = ':memory:', reason = 'native-sqlite-unav
 
 function createCoreStore(options = {}) {
   const dbPath = options.dbPath || getCoreDbPath();
-  if (!Database) return createMemoryCoreStore(dbPath);
+  let db;
   try {
+    if (!Database) throw new Error('Le module SQLite natif est indisponible.');
     if (dbPath !== ':memory:') ensureDir(path.dirname(dbPath));
-    const db = new Database(dbPath);
-    initializeSchema(db);
-    return createSqliteCoreStore(db, dbPath);
+    db = new Database(dbPath);
+    const requestedSchemaVersion = options.prepareProfileState ? 3 : options.prepareProfileProgress ? 2 : 1;
+    const schemaVersion = initializeSchema(db, requestedSchemaVersion);
+    return createSqliteCoreStore(db, dbPath, schemaVersion);
   } catch (error) {
+    db?.close();
+    if (options.prepareProfileProgress || options.prepareProfileState) throw error;
     return createMemoryCoreStore(dbPath, error?.message || 'native-sqlite-open-failed');
   }
 }

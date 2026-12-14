@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Sawa Manga Library v3.0.0 - Electron Main Process
  */
 
@@ -10,21 +10,37 @@ const {
   BrowserWindow,
   clipboard,
   dialog,
-  ipcMain,
+  ipcMain: electronIpcMain,
   Menu,
   nativeImage,
   nativeTheme,
   net,
+  Notification,
   protocol,
   safeStorage,
   shell,
   utilityProcess
 } = require('electron');
 const { pathToFileURL } = require('url');
+const { createRendererBoundary } = require('./ipc/rendererBoundary.cjs');
+const { createMediaPolicy } = require('./services/mediaPolicy.cjs');
+const { createConnectedLibrary } = require('./services/connectedLibrary.cjs');
+const { createConnectedAccess } = require('../packages/domain/connectedAccess.cjs');
+const { createTrackingProvider } = require('../packages/providers/trackingProviders.cjs');
+const { createRemoteLibrary } = require('../packages/providers/remoteLibrary.cjs');
+const trackingOutbox = require('../packages/application/trackingOutbox.cjs');
+const { createSourceUpdates } = require('../packages/application/sourceUpdates.cjs');
+const { registerMediaHandlers } = require('./ipc/mediaHandlers.cjs');
+const { getBookPages } = require('./services/bookSource.cjs');
+const { registerMediaProtocol } = require('./ipc/mediaProtocol.cjs');
 
 const {
   loadState,
   activateRuntimeStateOverride,
+  setRuntimeProfileDirectory,
+  useReadingProgressRepository,
+  useProfileStateRepository,
+  isReadingProgressInSqlite,
   normalizePersistedSessionPayload,
   updateState,
   createBackup,
@@ -42,15 +58,22 @@ const {
   addMangaToCollection,
   removeMangaFromCollection,
   reorderReadingQueue,
-  clearDerivedArtifacts,
+  clearMediaCaches,
   getDerivedDbPath,
   getCacheDir,
+  getBackupDir,
   getThumbnailDir,
   getManagedCoverDir,
   getUserDataPath,
+  DEFAULT_STATE,
   flushStateWrites,
   updateStateSegments
 } = require('./services/storage.cjs');
+const { openReadingProfile, resolveReadingProfile } = require('./services/readingProfile.cjs');
+const { PROFILE_AVATARS } = require('./services/profileStateStore.cjs');
+const { createReadingEventTracker } = require('./services/readingEvents.cjs');
+const { createVisionPageService, findManualPage, saveManualPage } = require('./services/visionPageService.cjs');
+const { VISION_MAX_INPUT_BYTES, isPageIndex, isVisionId, parsePanels, visionOptions } = require('../packages/contracts/vision.cjs');
 const { createMetadataProviderRegistry } = require('./services/metadataProviders.cjs');
 const {
   DEFAULT_MATCH_POLICY,
@@ -82,20 +105,23 @@ const { TRASH_DIRECTORY, moveToLocalTrash, validateTrashDirectory } = require('.
 
 const {
   scanLibrary,
-  getChapterPages,
   makeId,
   buildCompactIndex,
   isPdfFile,
-  isCbzFile,
-  areScanIndexesEquivalent
+  areScanIndexesEquivalent,
+  hasCategoryAvailabilityChanged
 } = require('./services/libraryScanner.cjs');
 const { scanLibraryInWorker } = require('./services/libraryScanWorker.cjs');
 const { patchLibrarySnapshotInWorker } = require('./services/derivedSyncWorker.cjs');
 const { reconcileSourceLinksInWorker } = require('./services/sourceLinkReconcileWorker.cjs');
 const {
   applyPersistedOverlayToLibrary,
-  buildInteractiveLibraryPayload
+  buildInteractiveLibraryPayload,
+  resolveRecommendationGenres
 } = require('./services/libraryOverlay.cjs');
+const { rankRecommendations, genreKey, RECENT_READING_DAYS } = require('../packages/domain/recommendations.cjs');
+const { makeStatisticsPeriod, aggregateReadingStatistics } = require('../packages/domain/readingStatistics.cjs');
+const { exportReadingStatisticsCsv } = require('../packages/domain/readingStatisticsExport.cjs');
 const {
   buildLegacySeriesIndex,
   queryLegacySeriesIndex
@@ -108,12 +134,8 @@ const {
 const { LibraryWatcher } = require('./services/watcher.cjs');
 const { createThumbnailCache } = require('./services/thumbnailCache.cjs');
 const { createThumbnailUtilityPool } = require('./services/thumbnailUtilityClient.cjs');
-const {
-  createCbzAssetResponse,
-  clearCbzCache,
-  loadComicInfoForSource,
-  ensureCbzEntryCached
-} = require('./services/archive.cjs');
+const { clearCbzCache, loadComicInfoForSource } = require('./services/archive.cjs');
+const { cacheArchivePage, openArchivePage, inspectArchive, shutdownArchiveTasks } = require('./services/archiveWorkerClient.cjs');
 const {
   getSnapshotMeta,
   syncLibrarySnapshot,
@@ -123,6 +145,7 @@ const {
   searchDocuments,
   upsertOcrPage,
   listOcrPages,
+  getOcrPageText,
   countOcrPages,
   clearOcrData,
   upsertVisualHash,
@@ -147,10 +170,7 @@ const {
   shutdownHeavyIoWorkers
 } = require('./services/heavyIoClient.cjs');
 const {
-  MAX_PDF_BYTES,
-  readAllowedPdfBuffer,
-  resolveAllowedPdfPath,
-  resolveRealPathWithinRoots
+  MAX_PDF_BYTES
 } = require('./services/mediaFileAccess.cjs');
 const {
   clearShutdownMarker,
@@ -181,6 +201,7 @@ const {
   getSourceChapters,
   getSeriesContextForManga,
   getSeriesChaptersForManga,
+  getEditionCompleteness,
   checkSourceUpdatesForManga,
   getSourceConnectorPrefs,
   setSourceConnectorPrefs,
@@ -205,8 +226,10 @@ const {
   loadSourcesState,
   updateSourcesState,
   invalidateSourcesStateCache,
+  useSourcesRepository,
   flushSourcesStateWrites,
   listLinkedSeries,
+  getImportedChapterIdsForSeries,
 } = require('./services/sourceRuntime.cjs');
 const { createIdentityService } = require('./services/identityService.cjs');
 const {
@@ -221,14 +244,32 @@ const {
   preserveUnavailableLibraryEntries,
   undoCategoryRelocation
 } = require('./services/relocation.cjs');
+const { createNamingPlan } = require('./services/namingPlan.cjs');
+const { organizerTransactions } = require('./services/organizerTransaction.cjs');
+const { remapOrganizerReferences } = require('./services/organizerReferences.cjs');
 const { getOcrEngineInfo, listOcrLanguages, runOcrOnImage } = require('./services/ocrService.cjs');
 
 // Les profils fonctionnels et de benchmark doivent isoler aussi les caches Chromium,
 // pas seulement les fichiers metier lus par storage.cjs.
 const overriddenUserDataPath = String(process.env.SAWA_USER_DATA_PATH || '').trim();
-if (overriddenUserDataPath) {
-  app.setPath('userData', path.resolve(overriddenUserDataPath));
+const workspace = path.resolve(overriddenUserDataPath || app.getPath('userData'));
+const readingProfile = resolveReadingProfile(workspace, process.argv);
+fs.mkdirSync(workspace, { recursive: true });
+app.setPath('userData', workspace);
+// Serialise startup migrations and the legacy JSON writer for this workspace.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+  return;
 }
+fs.mkdirSync(readingProfile.directory, { recursive: true });
+if (readingProfile.directory !== workspace) {
+  const relative = path.relative(fs.realpathSync.native(workspace), fs.realpathSync.native(readingProfile.directory));
+  if (relative !== path.join('profiles', readingProfile.id)) {
+    throw new Error('Le dossier du profil doit rester dans son espace de travail Sawa.');
+  }
+}
+app.setPath('userData', readingProfile.directory);
+setRuntimeProfileDirectory(readingProfile.directory);
 
 /* ------------------------------------------------------------------ */
 /*  Color extraction from image buffer                                 */
@@ -296,6 +337,13 @@ function extractDominantColors(imgBuffer) {
 
 let mainWindow = null;
 let splashWindow = null;
+const desktopEntryUrl = (!app.isPackaged && process.env.VITE_DEV_SERVER_URL)
+  || pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href;
+const { ipc: ipcMain, protectWindow: protectMainWindow } = createRendererBoundary({
+  ipcMain: electronIpcMain,
+  getContents: () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
+  entryUrl: desktopEntryUrl
+});
 let splashFailSafeTimer = null;
 const watcher = new LibraryWatcher();
 let lastScanTime = 0;
@@ -324,19 +372,33 @@ let libraryScanPromise = null;
 let thumbnailCache = null;
 let thumbnailUtilityPool = null;
 let legacySeriesIndex = [];
-let legacySeriesIndexReady = false;
+let legacySeriesIndexState = null;
 let stateRevision = 1;
 let sourceRevision = 1;
 let sourceReconcileTimer = null;
 let sourceReconcilePromise = null;
 const relocationPlans = new Map();
+let approvedNaming = null;
+let organizerCommandPending = false;
+let organizerJobActive = false;
+let organizerForeignRecoveryPending = false;
 let quitFlushInProgress = false;
 let quitFlushComplete = false;
+let runtimeReady = false;
+let runtimeProgress = null;
+let connectedLibrary = null;
+let sourceUpdates = null;
+let connectedViewSender = null;
+let connectedViewGeneration = 0;
+let profileSwitchInProgress = false;
+let readingStatisticsView = null;
+const readingEvents = createReadingEventTracker();
+const visionPages = createVisionPageService();
+let visionReader = null;
 let sessionFlushSequence = 0;
 const sessionFlushWaiters = new Map();
 const safeModeEnabled = process.argv.includes('--sawa-safe-mode');
 const safeModeSnapshot = safeModeEnabled ? readLastValidSnapshot(getUserDataPath()) : null;
-const mediaFailureLastReported = new Map();
 if (safeModeSnapshot?.state) {
   activateRuntimeStateOverride(safeModeSnapshot.state, { readOnly: true });
 }
@@ -350,6 +412,7 @@ function getScanEntries(scanIndex) {
 }
 
 function requestLibraryScan(persistedState = loadState()) {
+  if (organizerForeignRecoveryPending) return Promise.resolve(rawLibrarySnapshot || readLibrarySnapshot() || scanLibrary({ categories: [] }));
   if (!libraryScanPromise) {
     const reusableSnapshot = rawLibrarySnapshot || readLibrarySnapshot();
     libraryScanPromise = scanLibraryInWorker(persistedState, {
@@ -412,13 +475,8 @@ function updateSyncStatusPatch(patch = {}) {
 }
 
 function persistCategoryAvailability(library, persistedState) {
+  if (!hasCategoryAvailabilityChanged(persistedState?.categories, library?.categories)) return persistedState;
   const scannedById = new Map((library?.categories || []).map((category) => [String(category.id), category]));
-  const needsUpdate = (persistedState?.categories || []).some((category) => {
-    const scanned = scannedById.get(String(category.id));
-    const next = scanned?.exists === false ? 'missing' : 'available';
-    return String(category.availability || 'available') !== next;
-  });
-  if (!needsUpdate) return persistedState;
   const now = new Date().toISOString();
   return updateState((state) => {
     state.categories = (state.categories || []).map((category) => {
@@ -514,12 +572,12 @@ async function resolveMangaVisualSource(manga) {
 
   const firstChapter = (manga.chapters || []).find((chapter) => chapter?.path);
   if (!firstChapter?.path) return null;
-  const pages = getChapterPages(firstChapter.path, loadState()) || [];
+  const pages = await getBookPages(firstChapter.path, loadState(), { priority: 'background' });
   const firstPage = pages.find((page) => page?.containerType !== 'pdf');
   if (!firstPage) return null;
 
-  if (firstPage.containerType === 'cbz' && firstPage.assetPath && firstPage.archiveEntryName) {
-    const cachedPath = await ensureCbzEntryCached(firstPage.assetPath, firstPage.archiveEntryName);
+  if (firstPage.assetPath && firstPage.archiveEntryName) {
+    const cachedPath = await cacheArchivePage(firstPage.assetPath, firstPage.archiveEntryName, { priority: 'background' });
     return cachedPath ? { source: 'archive-first-page', imagePath: cachedPath } : null;
   }
 
@@ -531,17 +589,13 @@ async function resolveMangaVisualSource(manga) {
 }
 
 async function runLibraryJob({ job, checkpoint, isCancelled }) {
+  if (organizerForeignRecoveryPending) return;
   const persistedBeforeScan = loadState();
   const rawLibrary = await requestLibraryScan(persistedBeforeScan);
   if (isCancelled()) return;
 
   const diskChanged = !areScanIndexesEquivalent(persistedBeforeScan.scanIndex, rawLibrary.scanIndex);
-  const scannedCategoryById = new Map((rawLibrary?.categories || []).map((category) => [String(category.id), category]));
-  const availabilityChanged = (persistedBeforeScan.categories || []).some((category) => {
-    const scanned = scannedCategoryById.get(String(category.id));
-    const nextAvailability = scanned?.exists === false ? 'missing' : 'available';
-    return String(category.availability || 'available') !== nextAvailability;
-  });
+  const availabilityChanged = hasCategoryAvailabilityChanged(persistedBeforeScan.categories, rawLibrary.categories);
   checkpoint({
     diskChanged,
     availabilityChanged,
@@ -627,7 +681,6 @@ async function runSourceImportJob({ job, checkpoint, isCancelled }) {
   restartWatchers();
   ensureQueuedJob('scan', { source: 'sources-web-import' });
   ensureQueuedJob('analyze', { source: 'sources-web-import' });
-  await jobOrchestrator.process();
 }
 
 async function runArchiveExportJob({ job, checkpoint, isCancelled }) {
@@ -833,51 +886,109 @@ async function runWorkbenchApplyJob({ job, checkpoint, isCancelled }) {
   }
 }
 
-const jobOrchestrator = new JobOrchestrator({
-  profile: normalizeJobProfile(loadState()?.ui?.experimental?.schedulerProfile),
-  handlers: {
-    scan: runLibraryJob,
-    analyze: runLibraryJob,
-    'deep-scan': runLibraryJob,
-    'source-import': runSourceImportJob,
-    'workbench-analysis': runWorkbenchAnalysisJob,
-    'workbench-apply': runWorkbenchApplyJob,
-    export: runArchiveExportJob,
-    'bulk-trash': runBulkTrashJob,
-    ocr: runOcrJob,
-    hash: runHashJob
+let jobOrchestrator;
+
+const organizer = organizerTransactions({
+  workspace: readingProfile.workspace,
+  owner: readingProfile.id,
+  validateRoots(record) {
+    const state = record.owner === readingProfile.id ? loadState() : runtimeProgress?.profiles?.readOrganizationScope(record.owner);
+    if (!Array.isArray(state?.categories)) throw new Error('Le profil propriétaire du plan doit être ouvert pour reprendre l’opération.');
+    const privateIds = new Set(state.vault?.privateCategoryIds || []);
+    for (const [index, root] of [record.roots.source, record.roots.destination].entries()) {
+      const categoryId = record.categoryIds[index];
+      const category = state.categories.find(entry => entry.id === categoryId);
+      if (!category || privateIds.has(categoryId) || normalizeRelocationPath(category.path) !== normalizeRelocationPath(root.path)) {
+        throw new Error('Une catégorie du plan est absente, privée ou a changé de chemin.');
+      }
+    }
   },
-  shouldBlockJob: (job) => {
-    if (job.kind === 'ocr') {
-      return ocrPaused || !getOcrEngineInfo().available;
-    }
-    if (job.kind === 'source-import') {
-      return listJobs().some((entry) => (
-        entry.id !== job.id
-        && entry.kind === 'source-import'
-        && entry.status === 'running'
-        && (
-          entry.payload?.connectorId === job.payload?.connectorId
-          || (
-            entry.payload?.sourceId
-            && job.payload?.sourceId
-            && entry.payload.sourceId === job.payload.sourceId
-          )
-        )
-      ));
-    }
-    return false;
-  },
-  onStateChanged: ({ job, syncStatus }) => {
-    updateSyncStatusPatch(syncStatus);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('jobs:progress', {
-        job,
-        syncStatus: latestSyncStatus
-      });
-    }
+  async remap(record, reverse) {
+    const references = remapOrganizerReferences(record, reverse);
+    runtimeProgress?.remapOtherProfiles?.(references);
+    updateState(references.rewriteState);
+    updateSourcesState(references.rewriteSources);
+    if (!await flushStateWrites() || !await flushSourcesStateWrites()) throw new Error('La mise à jour des références doit être reprise.');
+    if (libraryScanPromise) await libraryScanPromise.catch(() => {});
+    const library = await scanLibraryInWorker(loadState(), { userDataPath: getUserDataPath(), skipUnchanged: false });
+    updateState((state) => ({ ...state, scanIndex: library.scanIndex }));
+    const payload = buildStatePayload({ rawLibrary: library, skipReconciliation: true });
+    if (!await flushStateWrites()) throw new Error('La mise à jour de l’index doit être reprise.');
+    emitLibraryPayload({ ...payload, organizerReferenceMoves: {
+      manga: references.manga.map(({ fromId, toId }) => [fromId, toId]),
+      chapters: references.chapters.map(({ fromId, toId }) => [fromId, toId])
+    } });
   }
 });
+
+async function runOrganizerJob({ job, checkpoint, isCancelled }) {
+  const { transactionId, mode } = job.payload;
+  const current = await organizer.get(transactionId);
+  if (!current || (mode === 'execute' && current.status !== 'queued')) return;
+  organizerJobActive = true;
+  watcher.close();
+  if (sourceReconcileTimer) clearTimeout(sourceReconcileTimer);
+  sourceReconcileTimer = null;
+  try {
+    await requestRendererSessionFlush();
+    if (sourceReconcilePromise) await sourceReconcilePromise.catch(() => {});
+    if (libraryScanPromise) await libraryScanPromise.catch(() => {});
+    await organizer.run(transactionId, mode, { isCancelled, progress: checkpoint });
+  } finally {
+    organizerJobActive = false;
+    restartWatchers();
+  }
+}
+
+function createJobOrchestrator(profile) {
+  return new JobOrchestrator({
+    profile,
+    handlers: {
+      scan: runLibraryJob,
+      analyze: runLibraryJob,
+      'deep-scan': runLibraryJob,
+      'source-import': runSourceImportJob,
+      'workbench-analysis': runWorkbenchAnalysisJob,
+      'workbench-apply': runWorkbenchApplyJob,
+      export: runArchiveExportJob,
+      'bulk-trash': runBulkTrashJob,
+      organizer: runOrganizerJob,
+      ocr: runOcrJob,
+      hash: runHashJob
+    },
+    shouldBlockJob: (job) => {
+      if (profileSwitchInProgress) return true;
+      if (job.kind === 'ocr') {
+        return ocrPaused || !getOcrEngineInfo().available;
+      }
+      if (job.kind === 'source-import') {
+        return listJobs().some((entry) => (
+          entry.id !== job.id
+          && entry.kind === 'source-import'
+          && entry.status === 'running'
+          && (
+            entry.payload?.connectorId === job.payload?.connectorId
+            || (
+              entry.payload?.sourceId
+              && job.payload?.sourceId
+              && entry.payload.sourceId === job.payload.sourceId
+            )
+          )
+        ));
+      }
+      return false;
+    },
+    onStateChanged: ({ job, syncStatus }) => {
+      updateSyncStatusPatch(syncStatus);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('jobs:progress', {
+          job,
+          syncStatus: latestSyncStatus
+        });
+      }
+    }
+  });
+}
 
 async function loadPdfJsModule() {
   if (!pdfJsModulePromise) {
@@ -1024,6 +1135,7 @@ function emitLibraryPayload(payload) {
 }
 
 function scheduleSourceLinkReconciliation(library, delay = 900) {
+  if (organizerJobActive) return;
   const mangas = (Array.isArray(library?.allMangas) ? library.allMangas : []).map((manga) => ({
     id: manga?.id || null,
     contentId: manga?.contentId || null,
@@ -1041,10 +1153,19 @@ function scheduleSourceLinkReconciliation(library, delay = 900) {
       label: 'mise a jour',
       detail: 'Liens de sources verifies en arriere-plan'
     });
-    sourceReconcilePromise = reconcileSourceLinksInWorker(mangas, { userDataPath: getUserDataPath() })
+    const sources = runtimeProgress?.personalState ? loadSourcesState() : null;
+    sourceReconcilePromise = reconcileSourceLinksInWorker(mangas, { userDataPath: getUserDataPath(), state: sources })
       .then((result) => {
         if (!result?.changed) return;
-        invalidateSourcesStateCache();
+        if (sources) {
+          if (sources !== loadSourcesState()) {
+            scheduleSourceLinkReconciliation(library);
+            return;
+          }
+          updateSourcesState((draft) => ({ ...draft, seriesLinks: result.links }));
+        } else {
+          invalidateSourcesStateCache();
+        }
         sourceRevision += 1;
         emitStatePatch({
           sourceSync: {
@@ -1076,6 +1197,7 @@ function scheduleSourceLinkReconciliation(library, delay = 900) {
 }
 
 function requestPdfMetaSync(options = {}) {
+  if (organizerJobActive) return;
   if (options.refreshLibraryAfterSync) {
     pdfMetaNeedsRefresh = true;
   }
@@ -1127,55 +1249,23 @@ protocol.registerSchemesAsPrivileged([
   }
 ]);
 
+const mediaPolicy = createMediaPolicy({
+  getState: loadState,
+  getLibrary: () => rawLibrarySnapshot || readLibrarySnapshot(),
+  getManagedCoverDir,
+  getUserDataPath,
+  isVaultLocked,
+  isConnectedFile: file => connectedLibrary?.canReadFile(file)
+});
+
 function registerLocalAssetProtocol() {
-  protocol.handle('manga', async (request) => {
-    try {
-      const url = new URL(request.url);
-      if (url.hostname === 'local') {
-        const encodedPath = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
-        const filePath = decodeURIComponent(encodedPath);
-        const thumbnailResponse = await createThumbnailAssetResponse(filePath, url);
-        if (thumbnailResponse) return thumbnailResponse;
-        return net.fetch(pathToFileURL(filePath).toString());
-      }
-
-      if (url.hostname === 'cbz') {
-        const encodedPath = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
-        const archivePath = decodeURIComponent(encodedPath);
-        const entryName = url.searchParams.get('entry');
-        if (!archivePath || !entryName) {
-          return new Response('Missing CBZ asset parameters', { status: 400 });
-        }
-        if (url.searchParams.get('thumbnail') === '1') {
-          const cachedEntryPath = await ensureCbzEntryCached(archivePath, entryName);
-          if (cachedEntryPath) {
-            const thumbnailResponse = await createThumbnailAssetResponse(cachedEntryPath, url);
-            if (thumbnailResponse) return thumbnailResponse;
-          }
-        }
-        return createCbzAssetResponse(archivePath, entryName);
-      }
-
-      if (url.hostname === 'remote') {
-        const encodedUrl = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
-        const remoteUrl = decodeURIComponent(encodedUrl);
-        const targetUrl = new URL(remoteUrl);
-        if (!['http:', 'https:'].includes(targetUrl.protocol)) {
-          return new Response('Unsupported remote protocol', { status: 400 });
-        }
-        return net.fetch(targetUrl.toString(), {
-          headers: {
-            Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-            'User-Agent': 'Sawa Manga Library/5.0.1',
-            Referer: `${targetUrl.protocol}//${targetUrl.host}/`
-          }
-        });
-      }
-
-      return new Response('Not found', { status: 404 });
-    } catch (error) {
-      return new Response('Unable to load local asset', { status: 500 });
-    }
+  registerMediaProtocol(protocol, {
+    policy: mediaPolicy,
+    fetchMedia: (url, options) => net.fetch(url, options),
+    thumbnail: createThumbnailAssetResponse,
+    openArchive: openArchivePage,
+    cacheArchive: cacheArchivePage,
+    userAgent: `Sawa Manga Library/${app.getVersion()}`
   });
 }
 
@@ -1333,19 +1423,16 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
   Menu.setApplicationMenu(null);
   mainWindow.setMenuBarVisibility(false);
+  protectMainWindow(mainWindow.webContents);
   installTextContextMenu(mainWindow.webContents, Menu, () => mainWindow);
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  }
+  mainWindow.loadURL(desktopEntryUrl);
 
   mainWindow.webContents.once('did-finish-load', () => {
     ensureMainWindowVisible();
@@ -1361,11 +1448,21 @@ function createWindow() {
   mainWindow.webContents.on('did-fail-load', () => {
     closeSplashWindow();
   });
+  mainWindow.webContents.on('did-start-loading', () => { readingStatisticsView = null; });
+  mainWindow.webContents.on('did-start-loading', closeConnectedView);
+  mainWindow.webContents.on('did-start-loading', clearVisionReader);
 
   mainWindow.webContents.on('unresponsive', () => {
     recordMeasurement('renderer.unresponsive', 0, { severity: 'critical' });
   });
+  mainWindow.on('blur', () => readingEvents.pause());
+  mainWindow.on('hide', () => readingEvents.pause());
+  mainWindow.on('minimize', () => readingEvents.pause());
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    closeConnectedView();
+    clearVisionReader();
+    readingStatisticsView = null;
+    readingEvents.setContext(null);
     recordMeasurement('renderer.process-gone', 0, {
       reason: String(details?.reason || 'unknown'),
       exitCode: Number(details?.exitCode || 0)
@@ -1496,6 +1593,123 @@ function buildVaultPrivacyModel(library, state) {
     categoryPrivateIds,
     allPrivateIds: new Set([...directPrivateIds, ...categoryPrivateIds])
   };
+}
+
+const connectedActor = { profileId: readingProfile.id };
+const connectedAccess = createConnectedAccess({
+  getLibrary(profileId) {
+    if (profileId !== readingProfile.id) return null;
+    const snapshot = rawLibrarySnapshot || readLibrarySnapshot();
+    return snapshot ? applyPersistedOverlayToLibrary(snapshot, loadState()) : null;
+  },
+  getPrivateIds: (_profileId, library) => buildVaultPrivacyModel(library, loadState()).allPrivateIds,
+  getHiddenCategories: () => new Set(loadState().categories.filter(category => category.hidden).map(category => category.id)),
+  canOpen: (_profileId, chapter) => Boolean(mediaPolicy.resolve(chapter.path, 'chapter'))
+});
+
+function closeConnectedView() {
+  connectedViewSender = null;
+  connectedViewGeneration += 1;
+  void connectedLibrary?.closeReading().catch(() => {});
+}
+
+function activateConnectedLibrary(repository) {
+  const mayOperate = () => !safeModeEnabled && !profileSwitchInProgress && !quitFlushInProgress;
+  const listWorks = () => connectedAccess.publicWorks(connectedActor);
+  const resolveWorkId = id => {
+    const aliases = loadState().identityAliases || {};
+    for (let hop = 0; hop < 16 && Object.hasOwn(aliases, id) && aliases[id] !== id; hop += 1) id = aliases[id];
+    return id;
+  };
+  connectedLibrary = createConnectedLibrary({
+    profileId: readingProfile.id, repository, safeStorage, platform: process.platform, getCacheDir, listWorks,
+    openExternal: url => shell.openExternal(url),
+    showSaveDialog: filename => dialog.showSaveDialog(mainWindow, { title: 'Enregistrer la publication', defaultPath: filename }),
+    readPages: file => getBookPages(file, loadState(), { priority: 'reader', diagnostics: true }),
+    createRemoteLibrary, createTrackingProvider, trackingOutbox, mayOperate, resolveWorkId,
+    mayReadRemote: () => connectedViewSender && connectedViewSender === mainWindow?.webContents
+  });
+  sourceUpdates = createSourceUpdates({
+    readState: () => repository.readConnected().updates,
+    writeState: updates => repository.writeConnected({ ...repository.readConnected(), updates }),
+    getCandidates() {
+      if (!mayOperate()) return [];
+      const state = loadState();
+      const connectors = new Map(listSourceConnectors(state).filter(connector => connector.capabilities.checkUpdates).map(connector => [connector.id, connector]));
+      if (!connectors.size) return [];
+      const works = listWorks();
+      const byId = new Map(works.map(work => [work.id, work]));
+      const byPath = new Map(works.map(work => [work.path, work]));
+      return listLinkedSeries().flatMap(link => {
+        const work = link.localSeriesPath ? byPath.get(link.localSeriesPath) : byId.get(link.localMangaId);
+        const connector = connectors.get(link.connectorId);
+        if (!work || !connector) return [];
+        return [{ mangaId: work.id, connectorId: link.connectorId, seriesId: link.seriesId, language: connector.language,
+          destinationCategoryId: link.destinationCategoryId }];
+      });
+    },
+    async check(candidate, { signal, languages }) {
+      const chapters = await getSourceChapters({ state: loadState(), connectorId: candidate.connectorId,
+        seriesId: candidate.seriesId, signal, languages, forUpdates: true });
+      const imported = new Set(getImportedChapterIdsForSeries(candidate));
+      return { chapters: chapters.map(chapter => ({ id: chapter.id, language: chapter.language, imported: imported.has(chapter.id) })) };
+    },
+    notify({ newCount, seriesCount }) {
+      if (mayOperate() && Notification.isSupported()) new Notification({
+        title: 'Nouveautés Sawa', body: `${newCount} chapitre(s) disponible(s) dans ${seriesCount} série(s).`
+      }).show();
+    }
+  });
+  connectedLibrary.start();
+  sourceUpdates.start();
+}
+
+ipcMain.on('connected:set-view', (event, visible) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return;
+  if (visible === true) connectedViewSender = event.sender;
+  else closeConnectedView();
+});
+
+const connectedActions = {
+  'connected:status': () => connectedLibrary.status(),
+  'connected:save-remote': input => connectedLibrary.saveRemote(input),
+  'connected:remove-remote': input => connectedLibrary.removeRemote(input),
+  'connected:browse': input => connectedLibrary.browseRemote(input),
+  'connected:read': input => connectedLibrary.readRemote(input),
+  'connected:page': input => connectedLibrary.readStreamPage(input),
+  'connected:close-reading': () => connectedLibrary.closeReading(),
+  'connected:download': input => connectedLibrary.downloadRemote(input),
+  'connected:begin-tracking': input => connectedLibrary.beginTracking(input),
+  'connected:finish-tracking': input => connectedLibrary.finishTracking(input),
+  'connected:disconnect-tracking': input => connectedLibrary.disconnectTracking(input),
+  'connected:search-tracking': input => connectedLibrary.searchTracking(input),
+  'connected:list-tracking': input => connectedLibrary.listTracking(input),
+  'connected:link-tracking': input => connectedLibrary.linkTracking(input),
+  'connected:queue-tracking': input => connectedLibrary.queueTracking(input),
+  'connected:resolve-tracking': input => connectedLibrary.resolveTracking(input),
+  'connected:retry-tracking': () => connectedLibrary.processJobs(),
+  'connected:updates': () => sourceUpdates.getState(),
+  'connected:configure-updates': input => sourceUpdates.configure(input),
+  'connected:check-updates': () => sourceUpdates.run({ manual: true })
+};
+for (const [channel, action] of Object.entries(connectedActions)) {
+  ipcMain.handle(channel, async (event, input) => {
+    if (!connectedLibrary || !sourceUpdates || !connectedViewSender || connectedViewSender !== event.sender
+      || event.senderFrame !== event.sender.mainFrame || safeModeEnabled || profileSwitchInProgress || quitFlushInProgress) {
+      return { ok: false, error: 'Ouvre les Sources dans un onglet public du profil courant.' };
+    }
+    const generation = connectedViewGeneration;
+    try {
+      const data = await action(input);
+      if (generation !== connectedViewGeneration || profileSwitchInProgress || quitFlushInProgress) {
+        return { ok: false, error: 'La vue Sources a changé.' };
+      }
+      return { ok: true, data };
+    }
+    catch (error) {
+      return { ok: false, error: error instanceof TypeError ? 'Paramètres de connexion invalides.' : String(error?.message || 'Opération indisponible.').slice(0, 250) };
+    }
+  });
 }
 
 function applyVaultVisibilityToLibrary(library, state, privacyModel) {
@@ -1699,9 +1913,11 @@ function enrichMangasWithSourceLinks(mangas = [], links = []) {
   });
 
   return (Array.isArray(mangas) ? mangas : []).map((manga) => {
-    const match = byContentId.get(manga.contentId)
+    const weakLink = byContentId.get(manga.contentId);
+    const location = String(manga.path || '').toLowerCase();
+    const match = byPath.get(location)
       || byMangaId.get(manga.id)
-      || byPath.get(String(manga.path || '').toLowerCase())
+      || (weakLink && !weakLink.localMangaId && !weakLink.localSeriesPath ? weakLink : null)
       || null;
     if (!match) return manga;
     return {
@@ -1803,7 +2019,7 @@ function buildStatePayload(options = {}) {
   vaultLibrary.categories = enrichCategoriesWithSourceLinks(vaultLibrary.categories, sourceLinks);
   const compactIndex = buildCompactIndex(library);
   legacySeriesIndex = buildLegacySeriesIndex(library);
-  legacySeriesIndexReady = true;
+  legacySeriesIndexState = persisted;
   rawLibrarySnapshot = rawLibrary;
   if (!skipDerivedSync) {
     try {
@@ -1911,7 +2127,7 @@ function buildInteractivePayload(options = {}) {
     derivedSyncDelay = 900
   } = options;
   const persisted = loadState();
-  const baseLibrary = rawLibrarySnapshot || readLibrarySnapshot();
+  const baseLibrary = rawLibrarySnapshot || readLibrarySnapshot() || (organizerForeignRecoveryPending ? scanLibrary({ categories: [] }) : null);
   const { rawLibrary, usedSnapshot } = buildInteractiveLibraryPayload({
     rawLibrary: baseLibrary,
     persisted,
@@ -1982,12 +2198,16 @@ function getCoreMigrationStatus() {
   const store = getCoreStore();
   return {
     ...store.getMigrationStatus(),
+    readingProgressBackend: isReadingProgressInSqlite() ? 'sqlite' : 'legacy',
+    profileStateBackend: runtimeProgress?.personalState ? 'sqlite' : 'legacy',
+    readingProgressMigrationError: runtimeProgress?.deferred || null,
+    activeProfileId: readingProfile.id,
     pendingReport: getCoreMigrationReport()
   };
 }
 
 function fallbackSeriesFromPayload(options = {}) {
-  if (!legacySeriesIndexReady) {
+  if (legacySeriesIndexState !== loadState()) {
     buildInteractivePayload({ refreshDerived: false });
   }
   return queryLegacySeriesIndex(legacySeriesIndex, options);
@@ -2067,6 +2287,10 @@ function fallbackChapterDetail(ref) {
 function hasCompletedCoreMigration() {
   const status = getCoreStore().getMigrationStatus();
   return Boolean(status?.latestMigration?.status === 'completed');
+}
+
+function useHistoricalCoreReadingProjection() {
+  return !isReadingProgressInSqlite() && hasCompletedCoreMigration();
 }
 
 function detectNewChapters(library) {
@@ -2257,8 +2481,8 @@ function makeOcrPageId(chapter, page, languages = []) {
 
 async function resolvePageImagePath(page) {
   if (!page) return null;
-  if (page.containerType === 'cbz' && page.assetPath && page.archiveEntryName) {
-    return ensureCbzEntryCached(page.assetPath, page.archiveEntryName);
+  if (page.assetPath && page.archiveEntryName) {
+    return cacheArchivePage(page.assetPath, page.archiveEntryName, { priority: 'background' });
   }
   if (page.containerType === 'pdf') return null;
   if (page.path && fs.existsSync(page.path)) return page.path;
@@ -2280,7 +2504,8 @@ async function collectOcrTargets(input = {}) {
   const baseMangas = explicitMangas.length > 0 ? explicitMangas : mangas;
   const targets = [];
 
-  baseMangas.forEach((manga) => {
+  const state = loadState();
+  for (const manga of baseMangas) {
     const chapters = requestedChapterRefs.length > 0
       ? (manga.chapters || []).filter((chapter) => requestedChapterRefs.some((reference) => (
           String(reference || '').trim() === String(chapter.id || '').trim()
@@ -2289,14 +2514,14 @@ async function collectOcrTargets(input = {}) {
         )))
       : (manga.chapters || []);
 
-    chapters.forEach((chapter) => {
-      if (!chapter?.path) return;
-      const pages = getChapterPages(chapter.path, loadState()) || [];
+    for (const chapter of chapters) {
+      if (!chapter?.path) continue;
+      const pages = await getBookPages(chapter.path, state, { priority: 'background' });
       const imagePages = pages.filter((page) => page?.containerType !== 'pdf');
-      if (imagePages.length === 0) return;
+      if (imagePages.length === 0) continue;
       targets.push({ manga, chapter, pages: imagePages });
-    });
-  });
+    }
+  }
 
   return targets;
 }
@@ -2432,7 +2657,7 @@ async function buildVisualDuplicateCandidates() {
 /* ------------------------------------------------------------------ */
 
 async function emitLibraryChanged() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (organizerJobActive || !mainWindow || mainWindow.isDestroyed()) return;
   ensureQueuedJob('scan', { source: 'watcher' });
   requestPdfMetaSync({ refreshLibraryAfterSync: true });
 }
@@ -2501,9 +2726,33 @@ function requestRendererSessionFlush() {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  runtimeProgress = await openReadingProfile(readingProfile, { safeMode: safeModeEnabled, migratePersonal: true });
+  if (runtimeProgress?.repository) useReadingProgressRepository(runtimeProgress.repository);
+  if (runtimeProgress?.personalState) {
+    useProfileStateRepository(runtimeProgress.personalState);
+    useSourcesRepository(runtimeProgress.personalState);
+    if (!safeModeEnabled) activateConnectedLibrary(runtimeProgress.personalState);
+  }
+  if (runtimeProgress?.deferred) console.warn('[storage] migration de progression différée:', runtimeProgress.deferred);
+  jobOrchestrator = createJobOrchestrator(normalizeJobProfile(loadState()?.ui?.experimental?.schedulerProfile));
+  try {
+    const pending = await organizer.pendingAcrossProfiles();
+    if (safeModeEnabled) {
+      organizerForeignRecoveryPending = pending.length > 0;
+    } else {
+      for (const record of pending) {
+        await organizer.run(record.id, 'recover', { startupRecovery: true }).catch(error => {
+          if (record.owner !== readingProfile.id) organizerForeignRecoveryPending = true;
+          console.warn('[organizer] récupération:', error.message);
+        });
+      }
+    }
+  } catch (error) { console.warn('[organizer] journal inaccessible:', error.message); }
+  runtimeReady = true;
   registerLocalAssetProtocol();
   createWindow();
+  if (organizerForeignRecoveryPending) dialog.showErrorBox('Récupération de fichiers requise', 'Ouvrez Sawa en mode normal avec le profil qui a lancé le déplacement avant de rescanner cette bibliothèque.');
   if (!safeModeEnabled) {
     jobOrchestrator.bootstrap();
     consumeInstallerFirstRunScan();
@@ -2517,17 +2766,26 @@ app.whenReady().then(() => {
       if (!safeModeEnabled) scheduleBootstrapPdfSync();
     }
   });
+}).catch((error) => {
+  console.error('[storage] startup failed:', error);
+  dialog.showErrorBox('Démarrage de Sawa impossible', error?.message || String(error));
+  app.exit(1);
 });
 
 app.on('before-quit', (event) => {
-  if (quitFlushComplete) return;
+  if (quitFlushComplete || !runtimeReady) return;
   event.preventDefault();
   if (quitFlushInProgress) return;
   quitFlushInProgress = true;
+  clearVisionReader();
+  visionPages.clearCache();
+  sourceUpdates?.stop();
+  const connectedShutdown = connectedLibrary?.stop();
   requestRendererSessionFlush().catch(() => false).then(() => {
     persistVaultLock();
     metadataProviderRegistry?.clearPrivateCache();
     terminateSourceRuntimeProcesses();
+    const archiveShutdown = shutdownArchiveTasks();
     const snapshot = loadState();
     try { writeLastValidSnapshot(getUserDataPath(), snapshot); } catch (_error) {}
     return Promise.all([
@@ -2537,6 +2795,8 @@ app.on('before-quit', (event) => {
         flushSources: flushSourcesStateWrites
       }),
       shutdownHeavyIoWorkers({ timeoutMs: 750 }),
+      archiveShutdown,
+      connectedShutdown,
       thumbnailUtilityPool?.shutdown() || Promise.resolve(),
       metadataProviderRegistry?.flush() || Promise.resolve()
     ]);
@@ -2548,6 +2808,7 @@ app.on('before-quit', (event) => {
   }).finally(() => {
     closeDerivedStore();
     closeCoreStore();
+    runtimeProgress?.close?.();
     closeSplashWindow();
     quitFlushComplete = true;
     app.quit();
@@ -2568,6 +2829,21 @@ app.on('window-all-closed', () => {
 /* ------------------------------------------------------------------ */
 
 function persistReadingProgress(payload) {
+  let readingEvent = null;
+  if (runtimeProgress?.personalState && !safeModeEnabled && mainWindow?.isFocused() && mainWindow.isVisible()
+    && payload.eventId) {
+    const candidate = readingEvents.observe(payload);
+    if (candidate) {
+      const state = loadState();
+      const library = rawLibrarySnapshot;
+      const { manga, chapter } = findChapterByReference(library, payload.chapterId);
+      if (chapter && manga?.id === payload.mangaId && !buildVaultPrivacyModel(library, state).allPrivateIds.has(manga.id)) {
+        if (!chapter.pageCount || payload.pageIndex < chapter.pageCount) readingEvent = candidate;
+      } else {
+        readingEvents.pause();
+      }
+    }
+  }
   updateStateSegments({
     reader: ['progress', 'chapterReadStatus', 'recents'],
     root: ['ui']
@@ -2631,7 +2907,8 @@ function persistReadingProgress(payload) {
     if (fitMode) state.ui.readerFit = fitMode;
     if (Number.isFinite(Number(zoom))) state.ui.readerZoom = Number(zoom);
     return state;
-  });
+  }, readingEvent);
+  readingEvents.committed(readingEvent);
 }
 
 function makeLocalId(prefix = 'id') {
@@ -2927,6 +3204,87 @@ ipcMain.on('reader:set-active', (_event, active) => {
   jobOrchestrator.setReaderActive(Boolean(active));
 });
 
+ipcMain.on('reader:set-context', (_event, context) => {
+  const library = rawLibrarySnapshot || readLibrarySnapshot();
+  const manga = context?.mangaId && findMangaByReference(library, context.mangaId);
+  const state = loadState();
+  const isPublic = manga && !buildVaultPrivacyModel(library, state).allPrivateIds.has(manga.id);
+  readingEvents.setContext(isPublic ? context : null);
+  const next = isPublic && !manga.categoryHidden && !state.categories.some(category => category.id === manga.categoryId && category.hidden)
+    && !context.incognito && manga.chapters?.some(chapter => chapter.id === context.chapterId)
+    ? { mangaId: manga.id, chapterId: context.chapterId, tabId: context.tabId, workspaceId: context.workspaceId }
+    : null;
+  if (visionReader?.chapterId !== next?.chapterId || visionReader?.tabId !== next?.tabId
+    || visionReader?.workspaceId !== next?.workspaceId) {
+    clearVisionReader();
+    visionReader = next;
+  }
+});
+
+ipcMain.on('reader:activity', () => {
+  if (mainWindow?.isFocused() && mainWindow.isVisible()) readingEvents.activity();
+});
+
+function withProfileManager(operation) {
+  const profiles = runtimeProgress?.profiles;
+  if (!profiles || safeModeEnabled || profileSwitchInProgress) {
+    return { ok: false, error: 'La gestion des profils est indisponible pendant cette session.' };
+  }
+  try {
+    return { ok: true, ...operation(profiles) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+function shareableProfileCategories() {
+  const state = loadState();
+  const library = rawLibrarySnapshot;
+  const privacy = buildVaultPrivacyModel(library, state);
+  if (privacy.directPrivateIds.size < getPrivateMangaIdSet(state).size) return [];
+  const restrictedPaths = new Set((library?.allMangas || [])
+    .filter((manga) => privacy.allPrivateIds.has(manga.id))
+    .map((manga) => manga.path));
+  const restrictedCategories = new Set((library?.categories || [])
+    .filter((category) => category.mangas?.some((manga) => restrictedPaths.has(manga.path)))
+    .map((category) => category.id));
+  return state.categories.filter((category) =>
+    !privacy.privateCategoryIds.has(category.id) && !restrictedCategories.has(category.id));
+}
+
+ipcMain.handle('profiles:list', () => withProfileManager((profiles) => ({
+  activeId: readingProfile.id, profiles: profiles.list(), avatars: PROFILE_AVATARS
+})));
+
+ipcMain.handle('profiles:create', (_event, input) => withProfileManager((profiles) => ({
+  profile: profiles.create(input, { categories: shareableProfileCategories() })
+})));
+
+ipcMain.handle('profiles:edit', (_event, id, input) => withProfileManager((profiles) => ({
+  profile: profiles.edit(String(id || ''), input)
+})));
+
+ipcMain.handle('profiles:archive', (_event, id) => withProfileManager((profiles) => {
+  profiles.archive(String(id || ''), readingProfile.id);
+  return {};
+}));
+
+ipcMain.handle('profiles:switch', (_event, id) => withProfileManager((profiles) => {
+  const target = profiles.find(String(id || ''));
+  if (!target) throw new Error('Profil introuvable.');
+  if (target.id === readingProfile.id) return { switching: false };
+  if (organizerCommandPending || listJobs().some((job) => job.status === 'running' || job.status === 'cancel_requested'
+    || (job.kind === 'organizer' && job.status === 'queued'))) {
+    throw new Error('Attendez la fin des tâches en cours avant de changer de profil.');
+  }
+  const args = process.argv.slice(1).filter((arg) => !arg.startsWith('--sawa-profile='));
+  args.push(`--sawa-profile=${target.id}`);
+  app.relaunch({ args });
+  profileSwitchInProgress = true;
+  app.quit();
+  return { switching: true };
+}));
+
 ipcMain.handle('app:reload', async () => {
   if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Fenetre indisponible.' };
   mainWindow.reload();
@@ -2966,44 +3324,18 @@ ipcMain.handle('app:copyDiagnostics', async (_event, input = {}) => {
   return { ok: true };
 });
 
-function resolveAllowedMediaPath(filePath) {
-  const roots = [
-    getUserDataPath(),
-    ...loadState().categories.map((category) => category.path)
-  ];
-  return resolveRealPathWithinRoots(filePath, roots);
-}
-
-ipcMain.handle('media:openSource', async (_event, filePath) => {
-  const resolved = resolveAllowedMediaPath(filePath);
-  if (!resolved) return { ok: false, error: 'Chemin media refuse ou introuvable.' };
-  const error = await shell.openPath(resolved);
-  return error ? { ok: false, error } : { ok: true };
-});
-
-ipcMain.handle('media:reportFailure', async (_event, input = {}) => {
-  const resolved = resolveAllowedMediaPath(input?.filePath);
-  if (!resolved) return { ok: false, error: 'Chemin media refuse ou introuvable.' };
-  const entry = {
-    recordedAt: new Date().toISOString(),
-    kind: ['pdf', 'image'].includes(String(input?.kind)) ? String(input.kind) : 'image',
-    pageNumber: Math.max(1, Math.min(100000, Number(input?.pageNumber) || 1)),
-    code: String(input?.code || 'render-failed').replace(/[^a-z0-9_.-]/gi, '').slice(0, 60),
-    fileName: path.basename(resolved)
-  };
-  const rateKey = `${entry.kind}:${resolved}:${entry.pageNumber}:${entry.code}`;
-  const now = Date.now();
-  if ((now - Number(mediaFailureLastReported.get(rateKey) || 0)) < 10_000) {
-    return { ok: true, rateLimited: true };
-  }
-  mediaFailureLastReported.set(rateKey, now);
-  const logPath = path.join(getDiagnosticDir(getUserDataPath()), 'media-failures.jsonl');
-  if (fs.existsSync(logPath) && fs.statSync(logPath).size > 1024 * 1024) {
-    fs.rmSync(`${logPath}.1`, { force: true });
-    fs.renameSync(logPath, `${logPath}.1`);
-  }
-  fs.appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
-  return { ok: true };
+registerMediaHandlers(ipcMain, {
+  policy: mediaPolicy,
+  shell,
+  loadState,
+  updateState,
+  getChapterPages: getBookPages,
+  inspectArchive,
+  isPdfFile,
+  readPdfPageCount,
+  getLogDir: () => getDiagnosticDir(getUserDataPath()),
+  recordMeasurement,
+  measureSync
 });
 
 ipcMain.handle('app:bootstrap', async () => {
@@ -3020,11 +3352,9 @@ ipcMain.handle('app:bootstrap', async () => {
     : await (async () => {
       const persistedBeforeScan = loadState();
       const rawLibrary = await requestLibraryScan(persistedBeforeScan);
-      const diskChanged = !areScanIndexesEquivalent(persistedBeforeScan.scanIndex, rawLibrary.scanIndex);
       return buildStatePayload({
         rawLibrary,
-        skipReconciliation: false,
-        skipDerivedSync: !diskChanged
+        skipReconciliation: false
       });
     })();
   if (hasSnapshot) {
@@ -3132,10 +3462,11 @@ ipcMain.handle('migration:run', async (_event, options = {}) => {
 
 ipcMain.handle('migration:restoreBackup', async (_event, input = {}) => {
   const backupPath = typeof input === 'string' ? input : input?.backupPath;
-  if (!backupPath || !fs.existsSync(backupPath)) {
+  const approvedBackup = backupPath && listBackups().find((backup) => backup.path === path.resolve(String(backupPath)));
+  if (!approvedBackup || fs.realpathSync.native(getBackupDir()) !== path.dirname(fs.realpathSync.native(approvedBackup.path))) {
     return { ok: false, error: 'Backup introuvable.' };
   }
-  const restored = await importBackup(backupPath);
+  const restored = await importBackup(approvedBackup.path);
   if (!restored?.restored) {
     return { ok: false, restored, error: restored?.error || 'Restauration impossible.' };
   }
@@ -3178,7 +3509,7 @@ ipcMain.handle('migration:cleanupLegacyStorage', async (_event, input = {}) => {
 });
 
 ipcMain.handle('series:list', async (_event, input = {}) => {
-  if (hasCompletedCoreMigration()) {
+  if (useHistoricalCoreReadingProjection()) {
     return {
       source: 'core-v2',
       ...getCoreStore().listSeries(input)
@@ -3188,7 +3519,7 @@ ipcMain.handle('series:list', async (_event, input = {}) => {
 });
 
 ipcMain.handle('series:getDetail', async (_event, seriesRef) => {
-  if (hasCompletedCoreMigration()) {
+  if (useHistoricalCoreReadingProjection()) {
     return {
       source: 'core-v2',
       series: getCoreStore().getSeriesDetail(seriesRef)
@@ -3201,7 +3532,7 @@ ipcMain.handle('series:getDetail', async (_event, seriesRef) => {
 });
 
 ipcMain.handle('series:getChapters', async (_event, seriesRef, options = {}) => {
-  if (hasCompletedCoreMigration()) {
+  if (useHistoricalCoreReadingProjection()) {
     return {
       source: 'core-v2',
       ...getCoreStore().getSeriesChapters(seriesRef, options)
@@ -3211,7 +3542,7 @@ ipcMain.handle('series:getChapters', async (_event, seriesRef, options = {}) => 
 });
 
 ipcMain.handle('chapter:getDetail', async (_event, chapterRef) => {
-  if (hasCompletedCoreMigration()) {
+  if (useHistoricalCoreReadingProjection()) {
     return {
       source: 'core-v2',
       chapter: getCoreStore().getChapterDetail(chapterRef)
@@ -3224,7 +3555,17 @@ ipcMain.handle('chapter:getDetail', async (_event, chapterRef) => {
 });
 
 ipcMain.handle('reader:getPages', async (_event, chapterRef) => {
-  if (hasCompletedCoreMigration()) {
+  const readPages = async (chapterPath) => {
+    try {
+      const allowed = mediaPolicy.resolve(chapterPath, 'chapter');
+      if (!allowed) return [];
+      const pages = await getBookPages(allowed, loadState());
+      return mediaPolicy.resolve(chapterPath, 'chapter') === allowed ? pages : [];
+    } catch {
+      return [];
+    }
+  };
+  if (useHistoricalCoreReadingProjection()) {
     const result = getCoreStore().getReaderPages(chapterRef);
     if (result.pages.length > 0 || !result.chapter?.path) {
       return { source: 'core-v2', ...result };
@@ -3232,14 +3573,14 @@ ipcMain.handle('reader:getPages', async (_event, chapterRef) => {
     return {
       source: 'core-v2-fallback-pages',
       chapter: result.chapter,
-      pages: getChapterPages(result.chapter.path, loadState())
+      pages: await readPages(result.chapter.path)
     };
   }
   const chapter = fallbackChapterDetail(chapterRef);
   return {
     source: 'legacy-snapshot',
     chapter,
-    pages: chapter?.path ? getChapterPages(chapter.path, loadState()) : []
+    pages: chapter?.path ? await readPages(chapter.path) : []
   };
 });
 
@@ -3247,6 +3588,107 @@ ipcMain.handle('reader:saveProgress', async (_event, payload = {}) => {
   persistReadingProgress(payload);
   scheduleInteractiveDerivedSync(350);
   return { ok: true };
+});
+
+ipcMain.handle('recommendations:list', () => {
+  if (safeModeEnabled) return [];
+  const snapshot = rawLibrarySnapshot || readLibrarySnapshot();
+  if (!snapshot) return [];
+  const state = loadState();
+  const library = applyPersistedOverlayToLibrary(snapshot, state);
+  const { allPrivateIds } = buildVaultPrivacyModel(library, state);
+  const catalogue = library.allMangas.filter((manga) => !allPrivateIds.has(manga.id) && !manga.categoryHidden)
+    .map((manga) => ({
+      id: manga.id,
+      title: manga.displayTitle,
+      genres: resolveRecommendationGenres(manga, state),
+      favorite: manga.isFavorite,
+      started: manga.readingState !== 'never' || Boolean(manga.lastProgress),
+      readable: manga.chapterCount > 0 && !manga.categoryUnavailable && !manga.unavailable
+    }));
+  const now = Date.now();
+  const activity = runtimeProgress?.personalState?.readRecentActiveEvents(
+    new Date(now - RECENT_READING_DAYS * 86_400_000).toISOString(), new Date(now).toISOString()
+  ) || [];
+  return rankRecommendations(catalogue, { groups: state.workGroups, activity, now });
+});
+
+function readReadingStatistics(period) {
+  const repository = runtimeProgress?.personalState;
+  const snapshot = rawLibrarySnapshot || readLibrarySnapshot();
+  if (!repository || !snapshot || safeModeEnabled || profileSwitchInProgress) return { ok: true, available: false };
+
+  const state = loadState();
+  const library = applyPersistedOverlayToLibrary(snapshot, state);
+  const { allPrivateIds } = buildVaultPrivacyModel(library, state);
+  const workKeys = new Map(Object.values(state.workGroups || {}).flatMap((group) => (
+    group.editionIds.map((id) => [id, `work:${group.id}`])
+  )));
+  const catalogue = new Map();
+  for (const manga of library.allMangas) {
+    if (manga.categoryHidden || allPrivateIds.has(manga.id)) continue;
+    const genres = new Map(resolveRecommendationGenres(manga, state).map((genre) => [genreKey(genre), genre]));
+    genres.delete('');
+    catalogue.set(manga.id, {
+      work: workKeys.get(manga.id) ?? `manga:${manga.id}`,
+      genreEntries: genres.size ? [...genres].sort(([a], [b]) => a.localeCompare(b, 'fr')) : [['', null]]
+    });
+  }
+  const events = repository.iterateStatisticsEvents(period.queryFrom, period.queryTo);
+  return { ok: true, available: true, ...aggregateReadingStatistics(events, catalogue, period) };
+}
+
+ipcMain.handle('statistics:reading', (_event, input = {}) => {
+  try {
+    return readReadingStatistics(makeStatisticsPeriod(input));
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.on('statistics:set-view', (event, visible) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  readingStatisticsView = visible === true ? { sender: event.sender, profileId: readingProfile.id } : null;
+});
+
+ipcMain.handle('statistics:export', async (event, input = {}) => {
+  const view = readingStatisticsView;
+  const viewIsCurrent = () => view && readingStatisticsView === view && view.sender === event.sender
+    && view.profileId === readingProfile.id && !safeModeEnabled && !profileSwitchInProgress;
+  if (!viewIsCurrent()) return { ok: false, error: 'Ouvre les statistiques pour exporter cette période.' };
+  let period;
+  try {
+    period = makeStatisticsPeriod(input);
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const destination = await dialog.showSaveDialog(mainWindow, {
+    title: 'Exporter les statistiques de lecture',
+    defaultPath: `sawa-lecture-${period.from}-${period.to}.csv`,
+    filters: [{ name: 'CSV', extensions: ['csv'] }]
+  });
+  if (destination.canceled || !destination.filePath) return { ok: true, canceled: true };
+  if (!viewIsCurrent()) return { ok: false, error: 'Les statistiques ont été fermées pendant l’export.' };
+
+  const temporary = path.join(path.dirname(destination.filePath), `.sawa-statistics-${crypto.randomUUID()}.tmp`);
+  let temporaryCreated = false;
+  try {
+    const data = readReadingStatistics(period);
+    if (!data.available) return { ok: false, error: 'Statistiques indisponibles pour ce profil.' };
+    if (!data.days.length) return { ok: false, error: 'Cette période ne contient aucune observation.' };
+    const handle = await fs.promises.open(temporary, 'wx', 0o600);
+    temporaryCreated = true;
+    try { await handle.writeFile(exportReadingStatisticsCsv(data)); }
+    finally { await handle.close(); }
+    if (!viewIsCurrent()) return { ok: false, error: 'Les statistiques ont été fermées pendant l’export.' };
+    await fs.promises.rename(temporary, destination.filePath);
+    return { ok: true, filename: path.basename(destination.filePath) };
+  } catch (_error) {
+    return { ok: false, error: 'Impossible d’écrire le fichier de statistiques.' };
+  } finally {
+    if (temporaryCreated) await fs.promises.rm(temporary, { force: true }).catch(() => {});
+  }
 });
 
 ipcMain.handle('search:query', async (_event, input = {}) => {
@@ -3275,7 +3717,7 @@ ipcMain.handle('search:query', async (_event, input = {}) => {
 });
 
 ipcMain.handle('filters:run', async (_event, filter = {}) => {
-  if (hasCompletedCoreMigration()) {
+  if (useHistoricalCoreReadingProjection()) {
     return {
       source: 'core-v2',
       ...getCoreStore().runSmartFilter(filter)
@@ -3630,64 +4072,6 @@ ipcMain.handle('library:toggleCategoryHidden', async (_event, categoryId) => {
   return buildInteractivePayload();
 });
 
-ipcMain.handle('library:getChapterPages', async (_event, chapterPath) => {
-  try {
-    if (isPdfFile(chapterPath)) {
-      const roots = [
-        getUserDataPath(),
-        ...loadState().categories.map((category) => category.path)
-      ];
-      const allowedPdf = resolveAllowedPdfPath(chapterPath, { roots });
-      if (!allowedPdf) return [];
-      const pageCount = await readPdfPageCount(allowedPdf.resolvedPath, {
-        maxBytes: MAX_PDF_BYTES
-      });
-      if (pageCount > 0) {
-        updateState((state) => {
-          state.pdfMeta = state.pdfMeta || {};
-          state.pdfMeta[chapterPath] = {
-            ...(state.pdfMeta?.[chapterPath] || {}),
-            pageCount,
-            validatedAt: new Date().toISOString()
-          };
-          return state;
-        });
-      }
-    }
-    return getChapterPages(chapterPath, loadState());
-  } catch (error) {
-    return [];
-  }
-});
-
-
-ipcMain.handle('library:readPdfData', async (_event, filePath) => {
-  try {
-    const roots = [
-      getUserDataPath(),
-      ...loadState().categories.map((category) => category.path)
-    ];
-    const readStartedAt = Date.now();
-    const result = await readAllowedPdfBuffer(filePath, { roots });
-    if (!result) return null;
-    const { buffer, resolvedPath } = result;
-    recordMeasurement('media.pdf.readFile', Date.now() - readStartedAt, {
-      filePath: resolvedPath,
-      fileBytes: buffer.length
-    });
-    const base64 = measureSync('media.pdf.encodeBase64', () => buffer.toString('base64'), {
-      fileBytes: buffer.length
-    });
-    recordMeasurement('media.pdf.readDataPayload', 0, {
-      fileBytes: buffer.length,
-      base64Bytes: Buffer.byteLength(base64, 'utf8')
-    });
-    return { base64 };
-  } catch (error) {
-    return null;
-  }
-});
-
 async function resolveCoverManagerManga(mangaId) {
   const normalizedId = String(mangaId || '').trim();
   if (!normalizedId) throw new Error('Manga invalide.');
@@ -3926,7 +4310,7 @@ ipcMain.handle('library:forceRescan', async () => {
   await jobOrchestrator.process();
   requestPdfMetaSync({ refreshLibraryAfterSync: true });
   const completedJob = getJob(scanJob.id);
-  if (completedJob?.progress?.diskChanged === false) {
+  if (completedJob?.progress?.diskChanged === false && !completedJob.progress.availabilityChanged) {
     return { ok: true, changed: false, syncStatus: latestSyncStatus };
   }
   return {
@@ -3942,7 +4326,7 @@ ipcMain.handle('library:runDeepScan', async () => {
   const scanJob = ensureQueuedJob('deep-scan', { source: 'manual-deep-scan' });
   await jobOrchestrator.process();
   const completedJob = getJob(scanJob.id);
-  const changed = completedJob?.progress?.diskChanged !== false;
+  const changed = completedJob?.progress?.diskChanged !== false || completedJob?.progress?.availabilityChanged === true;
   return {
     ok: true,
     changed,
@@ -4274,7 +4658,10 @@ ipcMain.handle('collections:removeMany', async (_event, collectionId, mangaIds =
 });
 
 ipcMain.handle('smartCollections:save', async (_event, collection) => {
-  const collectionId = String(collection?.id || '').trim() || `smart-custom-${Date.now()}`;
+  const collectionId = String(collection?.id || '').trim() || `smart-custom-${crypto.randomUUID()}`;
+  if (Object.hasOwn(DEFAULT_STATE.smartCollections, collectionId) || Object.hasOwn(Object.prototype, collectionId)) {
+    return buildInteractivePayload();
+  }
   updateState((state) => {
     state.smartCollections = state.smartCollections || {};
     const previous = state.smartCollections[collectionId] || {};
@@ -4282,12 +4669,12 @@ ipcMain.handle('smartCollections:save', async (_event, collection) => {
       ...previous,
       id: collectionId,
       name: String(collection?.name || previous.name || 'Collection intelligente').trim(),
-      description: String(collection?.description || previous.description || '').trim(),
+      description: String(collection?.description ?? previous.description ?? '').trim(),
       icon: String(collection?.icon || previous.icon || 'layers').trim(),
       color: String(collection?.color || previous.color || '#64748b').trim(),
       appearance: normalizeCollectionAppearance(collection?.appearance || previous.appearance),
       rules: collection?.rules && typeof collection.rules === 'object' ? collection.rules : (previous.rules || { type: 'unread' }),
-      builtIn: Boolean(previous.builtIn && collection?.builtIn !== false)
+      builtIn: false
     };
     return state;
   });
@@ -4295,12 +4682,12 @@ ipcMain.handle('smartCollections:save', async (_event, collection) => {
 });
 
 ipcMain.handle('smartCollections:delete', async (_event, collectionId) => {
+  if (typeof collectionId !== 'string' || Object.hasOwn(DEFAULT_STATE.smartCollections, collectionId) || Object.hasOwn(Object.prototype, collectionId)) {
+    return buildInteractivePayload();
+  }
   updateState((state) => {
-    if (state.smartCollections?.[collectionId]?.builtIn || String(collectionId || '').startsWith('smart-')) {
-      return state;
-    }
     delete state.smartCollections?.[collectionId];
-    state.ui.sidebarPins = (state.ui.sidebarPins || []).filter((pin) => !(pin.type === 'smart' && pin.refId === collectionId));
+    state.ui.sidebarPins = (state.ui.sidebarPins || []).filter((pin) => !(['smart', 'smart-collection'].includes(pin.type) && pin.refId === collectionId));
     return state;
   });
   return buildInteractivePayload();
@@ -5500,7 +5887,7 @@ ipcMain.handle('metadata:importComicInfo', async (_event, mangaRef, options = {}
   const targetChapter = explicitChapterRef
     ? (manga.chapters || []).find((chapter) => chapter.id === explicitChapterRef || chapter.contentId === explicitChapterRef || chapter.locationId === explicitChapterRef)
     : (manga.chapters || []).find((chapter) => chapter.comicInfo)
-      || (manga.chapters || []).find((chapter) => chapter.containerType === 'cbz' || chapter.containerType === 'folder')
+      || (manga.chapters || []).find((chapter) => ['cbz', 'zip', 'folder'].includes(chapter.containerType))
       || null;
 
   if (!targetChapter?.path) {
@@ -6005,8 +6392,7 @@ ipcMain.handle('maintenance:rebuildIndex', async () => {
 });
 
 ipcMain.handle('maintenance:rebuildDerivedData', async () => {
-  clearDerivedArtifacts();
-  rawLibrarySnapshot = null;
+  clearMediaCaches();
   restartWatchers();
   ensureQueuedJob('scan', { source: 'maintenance-rebuild-derived' });
   ensureQueuedJob('analyze', { source: 'maintenance-rebuild-derived' });
@@ -6233,12 +6619,13 @@ ipcMain.handle('jobs:list', async () => ({
 }));
 
 ipcMain.handle('jobs:cancel', async (_event, jobId) => ({
-  job: jobOrchestrator.cancel(jobId),
+  job: jobOrchestrator.readJob(jobId)?.kind === 'organizer' ? null : jobOrchestrator.cancel(jobId),
   jobs: listJobs(),
   syncStatus: latestSyncStatus
 }));
 
 ipcMain.handle('jobs:retry', async (_event, jobId) => {
+  if (jobOrchestrator.readJob(jobId)?.kind === 'organizer') return { job: null, jobs: listJobs(), syncStatus: latestSyncStatus };
   const job = jobOrchestrator.retry(jobId);
   await jobOrchestrator.process();
   return {
@@ -6306,32 +6693,115 @@ ipcMain.handle('reader:setVisualPrefs', async (_event, mangaRef = null, patch = 
   return buildInteractivePayload({ refreshDerived: false });
 });
 
-ipcMain.handle('guidedView:getPanelMap', async (_event, chapterRef) => {
-  const payload = buildInteractivePayload({ refreshDerived: false });
-  const { chapter } = findChapterByReference(payload.library, chapterRef);
+function clearVisionReader() {
+  visionReader = null;
+  visionPages.cancel();
+}
+
+function requireVisionChapter(chapterId, scope = visionReader) {
+  if (!scope || scope !== visionReader || scope.chapterId !== chapterId || safeModeEnabled || profileSwitchInProgress
+    || quitFlushInProgress || !isVisionId(chapterId)) throw new Error('Ouvre le chapitre dans un onglet public.');
+  const library = rawLibrarySnapshot || readLibrarySnapshot();
   const state = loadState();
-  const maps = state.readerPrefs?.guidedView?.panelMaps || {};
-  const key = chapter ? (chapter.contentId || chapter.id) : String(chapterRef || '').trim();
-  return maps[key] || null;
+  const manga = library?.allMangas?.find(item => item.id === scope.mangaId);
+  const chapter = manga?.chapters?.find(item => item.id === chapterId);
+  if (!chapter || manga.categoryHidden || state.categories.some(category => category.id === manga.categoryId && category.hidden)
+    || buildVaultPrivacyModel(library, state).allPrivateIds.has(manga.id) || !mediaPolicy.resolve(chapter.path, 'chapter')) {
+    throw new Error('Chapitre indisponible pour Vision.');
+  }
+  return chapter;
+}
+
+async function resolveVisionRaster(input, scope, signal) {
+  const chapter = requireVisionChapter(input.chapterId, scope);
+  const priority = input.background === true ? 'background' : 'read';
+  const pages = await getBookPages(chapter.path, loadState(), { priority, signal });
+  signal.throwIfAborted();
+  requireVisionChapter(input.chapterId, scope);
+  const page = pages[input.pageIndex];
+  if (!page) throw new Error('Page introuvable.');
+  if (page.containerType === 'pdf') {
+    const bytes = input.raster;
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 8 || bytes.byteLength > VISION_MAX_INPUT_BYTES
+      || !Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
+      throw new Error('Aperçu PDF indisponible.');
+    }
+    return { binary: bytes };
+  }
+  if (page.assetPath && page.archiveEntryName) {
+    const archive = mediaPolicy.resolve(chapter.path, 'archive');
+    if (!archive || mediaPolicy.resolve(page.assetPath, 'archive') !== archive) {
+      throw new Error('Page introuvable.');
+    }
+    const file = await cacheArchivePage(archive, page.archiveEntryName, { priority, signal });
+    requireVisionChapter(input.chapterId, scope);
+    return { file };
+  }
+  const file = mediaPolicy.resolve(page.path, 'asset');
+  if (!file) throw new Error('Image de la page indisponible.');
+  return { file };
+}
+
+ipcMain.handle('vision:page', async (_event, input = {}) => {
+  const scope = visionReader;
+  try {
+    if (!isVisionId(input.requestId) || !isPageIndex(input.pageIndex) || !['panels', 'restore'].includes(input.operation)) {
+      throw new Error('Demande Vision invalide.');
+    }
+    requireVisionChapter(input.chapterId, scope);
+    const options = visionOptions(input.options || {});
+    const result = await visionPages.process({
+      requestId: input.requestId, operation: input.operation, chapterId: input.chapterId, pageIndex: input.pageIndex, options,
+      model: {
+        enabled: options.preset === 'line-art' && options.useModel === true,
+        modelDir: process.env.SAWA_VISION_MODEL_DIR,
+        runtimeDir: process.env.SAWA_VISION_RUNTIME_DIR,
+        provider: process.env.SAWA_VISION_PROVIDER === 'gpu' ? 'gpu' : 'cpu'
+      },
+      resolveRaster: signal => resolveVisionRaster(input, scope, signal)
+    });
+    requireVisionChapter(input.chapterId, scope);
+    return { ok: true, result };
+  } catch (error) {
+    const interrupted = error.name === 'AbortError' || error.name === 'TimeoutError';
+    const message = interrupted ? 'Traitement Vision interrompu.' : error.message;
+    return { ok: false, error: String(message || 'Traitement Vision indisponible.').slice(0, 180) };
+  }
 });
 
-ipcMain.handle('guidedView:savePanelMap', async (_event, chapterRef, panelMap = {}) => {
-  const payload = buildInteractivePayload({ refreshDerived: false });
-  const { chapter } = findChapterByReference(payload.library, chapterRef);
-  const key = chapter ? (chapter.contentId || chapter.id) : String(chapterRef || '').trim();
-  updateState((state) => {
-    state.readerPrefs = state.readerPrefs || {};
-    state.readerPrefs.guidedView = state.readerPrefs.guidedView || {};
-    state.readerPrefs.guidedView.panelMaps = state.readerPrefs.guidedView.panelMaps || {};
-    state.readerPrefs.guidedView.panelMaps[key] = {
-      ...panelMap,
-      chapterId: key,
-      updatedAt: new Date().toISOString(),
-      source: panelMap?.source || 'manual'
+ipcMain.on('vision:cancel', (_event, requestId) => {
+  if (isVisionId(requestId)) visionPages.cancel(requestId);
+});
+
+ipcMain.handle('vision:get-manual-page', (_event, input = {}) => {
+  try {
+    const chapter = requireVisionChapter(input.chapterId);
+    if (!isPageIndex(input.pageIndex)) throw new Error('Page introuvable.');
+    return { ok: true, correction: findManualPage(loadState(), chapter, input.pageIndex) };
+  } catch (error) { return { ok: false, error: error.message }; }
+});
+
+ipcMain.handle('vision:save-manual-page', async (_event, input = {}) => {
+  try {
+    const scope = visionReader;
+    const chapter = requireVisionChapter(input.chapterId, scope);
+    const panels = parsePanels(input.panels);
+    if (!isPageIndex(input.pageIndex) || !panels || !Number.isSafeInteger(input.revision) || input.revision < 0
+      || input.revision === Number.MAX_SAFE_INTEGER) throw new Error('Correction de page invalide.');
+    const pages = await getBookPages(chapter.path, loadState(), { priority: 'read' });
+    requireVisionChapter(input.chapterId, scope);
+    if (!pages[input.pageIndex]) throw new Error('Page introuvable.');
+    let correction;
+    updateState(state => {
+      correction = saveManualPage(state, chapter, input.pageIndex, {
+        panels, revision: input.revision, manualOrder: input.manualOrder === true
+      });
+      return state;
+    });
+    return correction ? { ok: true, correction } : {
+      ok: false, error: 'Cette page a été modifiée. Ferme et rouvre le panneau pour relire la correction.'
     };
-    return state;
-  });
-  return { ok: true, panelMap: loadState().readerPrefs?.guidedView?.panelMaps?.[key] || null };
+  } catch (error) { return { ok: false, error: error.message }; }
 });
 
 ipcMain.handle('ocr:listLanguages', async () => {
@@ -6342,6 +6812,16 @@ ipcMain.handle('ocr:listLanguages', async () => {
     indexedPages: listOcrPages().length,
     mode: info.available ? 'local' : 'indisponible'
   };
+});
+
+ipcMain.handle('ocr:getReaderText', (_event, chapterId, pageIndex) => {
+  if (typeof chapterId !== 'string' || !chapterId || chapterId.length > 200
+      || !Number.isSafeInteger(pageIndex) || pageIndex < 0) return null;
+  const library = rawLibrarySnapshot || readLibrarySnapshot();
+  const { chapter } = findChapterByReference(library, chapterId);
+  if (chapter?.id !== chapterId || !mediaPolicy.resolve(chapter.path, 'chapter')) return null;
+  const text = getOcrPageText(chapter.locationId || chapter.id, `${chapter.contentId || chapter.id}:${pageIndex}`);
+  return text ? { text } : null;
 });
 
 ipcMain.handle('ocr:enqueue', async (_event, payload = {}) => {
@@ -6812,6 +7292,79 @@ ipcMain.handle('sources:listLinkedSeries', async () => ({
   ok: true,
   series: listLinkedSeries()
 }));
+
+ipcMain.handle('library:getEditionCompleteness', async (_event, mangaId) => {
+  if (typeof mangaId !== 'string' || mangaId.length > 200) return { status: 'unavailable' };
+  const { library } = buildInteractivePayload({ refreshDerived: false });
+  const manga = library.allMangas.find((entry) => entry.id === mangaId);
+  if (!manga || manga.unavailable) return { status: 'unavailable' };
+  return getEditionCompleteness({ state: loadState(), manga });
+});
+
+ipcMain.handle('organizer:simulateNaming', async (_event, input) => {
+  const expected = input?.confirmationFingerprint;
+  if (expected !== undefined && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected))) {
+    return { ok: false, error: 'INVALID_REQUEST' };
+  }
+  try {
+    const { library } = await buildInteractivePayloadAsync({ refreshDerived: false });
+    const result = await createNamingPlan(library, input);
+    if (!result.ok || expected === undefined) return result;
+    const { fingerprint, counts } = result.plan;
+    const validation = expected !== fingerprint ? 'stale' : counts.ready && !counts.blocked ? 'validated' : 'blocked';
+    if (validation === 'validated') approvedNaming = { fingerprint, input: {
+      mangaId: input.mangaId, scope: input.scope, template: input.template, destinationCategoryId: input.destinationCategoryId
+    } };
+    return { ...result, validation };
+  } catch (_error) {
+    return { ok: false, error: 'SIMULATION_UNAVAILABLE' };
+  }
+});
+
+ipcMain.handle('organizer:list', async () => ({ records: await organizer.list() }));
+
+ipcMain.handle('organizer:run', async (_event, input = {}) => {
+  if (safeModeEnabled || organizerCommandPending || profileSwitchInProgress || organizerForeignRecoveryPending) return { ok: false, error: 'Le mode courant ne permet pas cette opération.' };
+  organizerCommandPending = true;
+  try {
+    const mode = input.mode;
+    if (!['execute', 'undo', 'recover'].includes(mode)) throw new Error('Opération de nommage inconnue.');
+    const pending = await organizer.pending();
+    const activeJob = listJobs().some(job => job.kind === 'organizer' && ['queued', 'running', 'cancel_requested'].includes(job.status));
+    if (activeJob || (pending.length && mode !== 'recover')) throw new Error('Une opération doit être terminée ou récupérée.');
+    let transactionId = input.id;
+    if (mode === 'execute') {
+      if (!approvedNaming || approvedNaming.fingerprint !== input.fingerprint) throw new Error('Validez de nouveau la simulation.');
+      const { library } = await buildInteractivePayloadAsync({ refreshDerived: false });
+      const result = await createNamingPlan(library, approvedNaming.input, { forExecution: true });
+      if (!result.ok || result.plan.fingerprint !== approvedNaming.fingerprint || result.plan.counts.blocked || !result.plan.counts.ready) {
+        approvedNaming = null;
+        throw new Error('Les chemins ou les permissions ont changé. Relancez la simulation.');
+      }
+      approvedNaming = null;
+      transactionId = (await organizer.prepare(result.execution)).id;
+    } else {
+      const record = await organizer.get(transactionId);
+      if (!record || (mode === 'undo' ? !record.canUndo : !pending.some(item => item.id === transactionId))) {
+        throw new Error('Ce journal ne permet pas cette opération.');
+      }
+    }
+    const job = jobOrchestrator.enqueue({ kind: 'organizer', payload: { transactionId, mode } });
+    return { ok: true, transactionId, jobId: job.id };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  } finally { organizerCommandPending = false; }
+});
+
+ipcMain.handle('organizer:cancel', async (_event, transactionId) => {
+  const record = await organizer.get(transactionId);
+  const job = listJobs().find(entry => entry.kind === 'organizer' && entry.payload.transactionId === transactionId
+    && ['queued', 'running'].includes(entry.status));
+  if (!record?.canCancel || !job || job.payload.mode !== 'execute') return { ok: false, error: 'La validation des références a commencé ou le plan est terminé.' };
+  const cancelled = jobOrchestrator.cancel(job.id);
+  if (cancelled?.status === 'interrupted') await organizer.cancelQueued(transactionId);
+  return { ok: true };
+});
 
 ipcMain.handle('sources:getSeriesContextForManga', async (_event, input = {}) => {
   try {

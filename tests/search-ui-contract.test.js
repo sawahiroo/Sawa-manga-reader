@@ -92,7 +92,7 @@ describe('Sawa 4.1 shared search experience', () => {
     const app = read('src/App.jsx');
     expect(app).toContain('searchState: serializeTabSearchState(tab');
     expect(app).toContain('searchPrivacyVersion: SEARCH_PRIVACY_VERSION');
-    expect(app).toContain('requiresSearchPrivacyMigration');
+    expect(read('src/utils/workspaceSession.js')).toContain('requiresSearchPrivacyMigration');
     expect(app).toContain('createDeferredSearchController');
     expect(app).toContain('delay: 260');
     expect(app).toContain('advancedSearchResultsMatch(advancedSearchState');

@@ -3,7 +3,11 @@
 const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { pathToFileURL } = require('node:url');
+const { app, BrowserWindow, ipcMain: electronIpcMain, dialog, shell } = require('electron');
+const { createRendererBoundary } = require(app.isPackaged
+  ? path.join(process.resourcesPath, 'desktop-ipc', 'rendererBoundary.cjs')
+  : '../../electron/ipc/rendererBoundary.cjs');
 
 const suwayomiKill = require('./suwayomiKill.cjs');
 const processGuard = require('./processGuard.cjs');
@@ -22,6 +26,14 @@ const RUN_ID =
 let mainWindow = null;
 let runningChild = null;
 let runningScope = 'currentUser';
+const installerDocument = (!app.isPackaged && process.env.SAWA_INSTALLER_DEV_URL)
+  || pathToFileURL(path.join(__dirname, '..', 'dist-ui', 'index.html')).href;
+const { ipc: ipcMain, protectWindow } = createRendererBoundary({
+  ipcMain: electronIpcMain,
+  getContents: () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,
+  entryUrl: installerDocument,
+  syncChannels: ['installer:argv', 'installer:defaults']
+});
 
 function progressTimestamp() {
   const d = new Date();
@@ -118,18 +130,13 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
   mainWindow.setMenuBarVisibility(false);
-
-  const devUrl = process.env.SAWA_INSTALLER_DEV_URL;
-  if (devUrl) {
-    mainWindow.loadURL(devUrl);
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist-ui', 'index.html'));
-  }
+  protectWindow(mainWindow.webContents);
+  mainWindow.loadURL(installerDocument);
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
 }

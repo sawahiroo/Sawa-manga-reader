@@ -1,10 +1,83 @@
+# =====================================
+# SAWA — Dependencies
+# =====================================
+
 node_modules/
-dist/
-release/
+.pnpm-store/
+
+# =====================================
+# Build outputs
+# =====================================
+
+/dist/
+/release/
+/dist-electron/
+/out/
+target/
+*.node
+*.pdb
+
+# =====================================
+# Python & Sawa Vision
+# =====================================
+
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+/intelligence/generated/
+/intelligence/.venv/
+
+# =====================================
+# Runtime & caches
+# =====================================
+
+.codex-cache/
+.cache/
+.cache-sawa/
+*.tmp
+
+# =====================================
+# Tests & benchmarks
+# =====================================
+
+test-results/
+playwright-report/
+playwright/.cache/
+coverage/
+
+# =====================================
+# IDE
+# =====================================
+
+.idea/
+.vscode/
+*.iml
+
+# =====================================
+# Secrets
+# =====================================
+
+.env
+.env.*
+!.env.example
+
+# =====================================
+# Operating system
+# =====================================
+
 .DS_Store
-*.log
+Thumbs.db
+
+dist/
+/target/
+/packages/native/archive.node
+/packages/native/RUST-LICENSES.txt
+release/
+.*.log
 release*/
-release*/
+
 win-unpacked/
 __appImage-x64/
 *.exe
@@ -19,3 +92,14 @@ __appImage-x64/
 _bmad/
 installer/dist-ui/
 .sawa5-staging/
+
+# Build outputs
+/release-backend/
+/release-installer/
+/installer/build-resources/backend/
+
+# Cache
+/.codex-cache/
+
+# BMAD - si tu souhaites conserver ces documents uniquement en local
+/_bmad-output/

@@ -183,13 +183,15 @@ async function start(opts = {}, handlers = {}, deps = {}) {
     return { started: true, logPath: options.logPath, child };
   } catch (err) {
     stop();
-    if (err && err.message && /User did not grant permission/i.test(err.message)) {
-      handlers.onError && handlers.onError({ kind: 'permissions', message: err.message });
+    const message = err?.stderr?.trim() || err?.message || String(err);
+    if ([5, 1223, 1314].includes(err?.code)) {
+      handlers.onError && handlers.onError({ kind: 'permissions', code: err.code, message });
     } else {
       handlers.onError &&
         handlers.onError({
           kind: 'backend',
-          message: err.message || String(err),
+          code: err?.code,
+          message,
         });
     }
     return { started: false };

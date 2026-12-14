@@ -11,11 +11,12 @@ if (!isMainThread) {
     process.env.SAWA_USER_DATA_PATH = workerData.userDataPath;
   }
 
-  const { scanLibrary, areScanIndexesEquivalent } = require('./libraryScanner.cjs');
+  const { scanLibrary, areScanIndexesEquivalent, hasCategoryAvailabilityChanged } = require('./libraryScanner.cjs');
   try {
     const persistedState = workerData?.persistedState || {};
     const library = scanLibrary(persistedState);
-    if (workerData?.skipUnchanged && areScanIndexesEquivalent(persistedState.scanIndex, library.scanIndex)) {
+    if (workerData?.skipUnchanged && areScanIndexesEquivalent(persistedState.scanIndex, library.scanIndex)
+      && !hasCategoryAvailabilityChanged(persistedState.categories, library.categories)) {
       // Most background refreshes find no filesystem change. Returning only
       // this marker avoids cloning the full manga/chapter/page graph onto the
       // Electron main thread while the user is interacting with the UI.

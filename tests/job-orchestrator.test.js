@@ -56,8 +56,7 @@ describe('JobOrchestrator', () => {
     orchestrator.cancel(scanJob.id);
     await orchestrator.process();
 
-    expect(executed[0]).toBe('scan-cancelled');
-    expect(executed[1]).toBe('analyze');
+    expect(executed).toEqual(['analyze']);
     expect(jobs.get(scanJob.id).status).toBe('interrupted');
 
     orchestrator.retry(scanJob.id);
@@ -152,6 +151,43 @@ describe('JobOrchestrator', () => {
       status: 'interrupted',
       lastError: 'Export annule.'
     });
+  });
+
+  it('overlaps only the network and heavy lanes and keeps cancellation distinct from retry', async () => {
+    const jobs = new Map();
+    const { JobOrchestrator } = loadWithFakeStore({
+      getJob: (id) => jobs.get(id),
+      listJobs: () => [...jobs.values()],
+      upsertJob: (job) => (jobs.set(job.id, job), job),
+      markRunningJobsInterrupted: () => []
+    });
+    const events = [];
+    let releaseNetwork;
+    let releaseHeavy;
+    const network = new Promise(resolve => { releaseNetwork = resolve; });
+    const heavy = new Promise(resolve => { releaseHeavy = resolve; });
+    const orchestrator = new JobOrchestrator({
+      handlers: {
+        'source-import': async () => { events.push('network'); await network; },
+        ocr: async ({ isCancelled }) => { events.push('heavy'); await heavy; if (isCancelled()) events.push('cancelled'); },
+        export: async () => { events.push('exclusive'); }
+      }
+    });
+    orchestrator.schedule = () => {};
+    orchestrator.enqueue({ kind: 'source-import', priority: 100 });
+    const cancelable = orchestrator.enqueue({ kind: 'ocr', priority: 90 });
+    const exclusive = orchestrator.enqueue({ kind: 'export' });
+    const finished = orchestrator.process();
+    expect(events).toEqual(['network', 'heavy']);
+    expect(jobs.get(exclusive.id).status).toBe('queued');
+    orchestrator.cancel(cancelable.id);
+    expect(orchestrator.retry(cancelable.id).status).toBe('cancel_requested');
+    releaseNetwork();
+    releaseHeavy();
+    await finished;
+    expect(events).toEqual(['network', 'heavy', 'cancelled', 'exclusive']);
+    expect(jobs.get(cancelable.id).status).toBe('interrupted');
+    expect(jobs.get(exclusive.id).status).toBe('done');
   });
 
   it('emits only the modified job for 500 checkpoints without listing full history', async () => {

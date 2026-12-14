@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolveReaderCommand } from './readerCommands.js';
 import { isWebtoonAtEnd, useContinuousReading } from '../../utils/useContinuousReading.js';
 
-const MODE_ALIASES = {
-  single: 'single',
-  double: 'double-ltr',
-  'manga-jp': 'double-rtl',
-  webtoon: 'webtoon',
-  split: 'split'
-};
+import { adjacentChapters, buildReadingProgress, createReadingLayout, getReaderPages, resolveReaderMode } from '../../reader/readingEngine.js';
+import { pageTop, scrollWebtoonWithCommand } from '../../reader/viewport.js';
+import { useReaderPlayback } from '../../reader/useReaderPlayback.js';
+import { useReaderCommands } from '../../reader/useReaderCommands.js';
+import { hasReaderControlFocus } from '../../reader/useReaderFocus.js';
+import { useWebtoonViewport } from '../../reader/useWebtoonViewport.js';
+import { useChapterPrefetch } from '../../reader/useChapterPrefetch.js';
+import { useReaderProgressReporter } from '../../reader/useReaderProgressReporter.js';
+import { measureVisibleWebtoonPage } from './webtoonMeasurement.js';
 
 function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
-}
-
-function normalizeMode(value) {
-  return MODE_ALIASES[value] || value || 'single';
 }
 
 export default function useReaderController({
@@ -23,19 +20,27 @@ export default function useReaderController({
   chapter,
   chapters = [],
   initialPageIndex = 0,
+  initialReaderState,
+  readerIntent,
+  onPrefetchChapterPages,
   autoHideUI = true,
   autoNextChapter = false,
+  playbackSettings,
+  onPlaybackSettingsChange,
+  inputBlocked,
   readerSettings = {},
   shortcuts = {},
   overlayPinned = false,
+  externalPanelOpen = false,
+  shellRef,
   onExit,
   onOpenChapter,
   onUpdateProgress,
   onReaderSettingsChange
 }) {
-  const pages = useMemo(() => chapter.pages || [], [chapter.pages]);
+  const pages = useMemo(() => getReaderPages(chapter), [chapter.pages]);
   const [pageIndex, setPageIndex] = useState(() => clamp(Number(initialPageIndex || 0), 0, Math.max(0, pages.length - 1)));
-  const [mode, setMode] = useState(() => normalizeMode(readerSettings.mode || 'single'));
+  const [mode, setMode] = useState(() => resolveReaderMode(readerSettings.mode, 'single', { kavita: true }));
   const [fitMode, setFitMode] = useState(readerSettings.fitMode || 'fit-height');
   const [zoom, setZoom] = useState(() => clamp(Number(readerSettings.zoom ?? 1), 0.5, 3));
   const [brightness, setBrightness] = useState(() => clamp(Number(readerSettings.brightness ?? 100), 20, 140));
@@ -48,22 +53,27 @@ export default function useReaderController({
   const [overlaysVisible, setOverlaysVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [secondaryOpen, setSecondaryOpen] = useState(false);
-  const [webtoonAtEnd, setWebtoonAtEnd] = useState(false);
-  const chromePinned = overlayPinned || settingsOpen || secondaryOpen;
+  const panelOpen = externalPanelOpen || settingsOpen || secondaryOpen;
+  const chromePinned = overlayPinned || panelOpen;
   const hideTimerRef = useRef(null);
   const pageFrameRef = useRef(null);
   const webtoonRootRef = useRef(null);
-  const progressChangeRef = useRef(onUpdateProgress);
   const settingsChangeRef = useRef(onReaderSettingsChange);
-  progressChangeRef.current = onUpdateProgress;
   settingsChangeRef.current = onReaderSettingsChange;
 
-  const chapterIndex = useMemo(
-    () => chapters.findIndex((entry) => entry.id === chapter.id || (chapter.contentId && entry.contentId === chapter.contentId)),
-    [chapters, chapter.id, chapter.contentId]
-  );
-  const previousChapter = chapterIndex > 0 ? chapters[chapterIndex - 1] : null;
-  const nextChapter = chapterIndex >= 0 && chapterIndex < chapters.length - 1 ? chapters[chapterIndex + 1] : null;
+  const { previousChapter, nextChapter } = useMemo(() => adjacentChapters(chapters, chapter), [chapters, chapter.id, chapter.contentId]);
+  const layout = useMemo(() => createReadingLayout(pages.length, mode, { coverAlone: pageOffset }), [pages.length, mode, pageOffset]);
+  const frame = layout.frameAt(pageIndex);
+  const webtoonPosition = useWebtoonViewport({ enabled: mode === 'webtoon', rootRef: webtoonRootRef,
+    pageCount: pages.length, pageIndex, entryState: initialReaderState, intent: readerIntent,
+    entryKey: chapter.id + ':' + (readerIntent?.token || ''), measureVisiblePage: measureVisibleWebtoonPage, onPageChange: setPageIndex });
+  const playback = useReaderPlayback({
+    mode, layout, pageIndex, rootRef: webtoonRootRef,
+    ready: mode !== 'webtoon' || Boolean(webtoonPosition),
+    blocked: inputBlocked || chromePinned,
+    settings: playbackSettings, onSettingsChange: onPlaybackSettingsChange, onTurn: setPageIndex
+  });
+  useChapterPrefetch(nextChapter, pages.length > 0 && pageIndex >= pages.length - 4, onPrefetchChapterPages);
   const progressPercent = pages.length > 1 ? Math.round((pageIndex / (pages.length - 1)) * 100) : 0;
 
   const showOverlays = useCallback(() => setOverlaysVisible(true), []);
@@ -73,90 +83,69 @@ export default function useReaderController({
     pageFrameRef.current = null;
     setPageIndex(clamp(Number(initialPageIndex || 0), 0, Math.max(0, pages.length - 1)));
     setOverlaysVisible(true);
-  }, [chapter.id, initialPageIndex, pages.length]);
+  }, [chapter.id, readerIntent?.token, pages.length]);
 
   useEffect(() => {
     if (!autoClose || chromePinned || !overlaysVisible) return undefined;
     window.clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = window.setTimeout(() => setOverlaysVisible(false), 2300);
+    hideTimerRef.current = window.setTimeout(() => {
+      if (!hasReaderControlFocus(shellRef.current)) setOverlaysVisible(false);
+    }, 2300);
     return () => window.clearTimeout(hideTimerRef.current);
-  }, [autoClose, chromePinned, overlaysVisible]);
+  }, [autoClose, chromePinned, overlaysVisible, shellRef]);
 
   useEffect(() => {
     if (chromePinned) setOverlaysVisible(true);
   }, [chromePinned]);
 
   const goToPage = useCallback((nextIndex) => {
+    playback.pause();
     const safeIndex = clamp(Number(nextIndex || 0), 0, Math.max(0, pages.length - 1));
+    if (mode === 'webtoon') {
+      const root = webtoonRootRef.current;
+      const target = root?.querySelector('[data-page-index="' + safeIndex + '"]');
+      if (target) root.scrollTo({ top: pageTop(root, target), behavior: 'instant' });
+      return;
+    }
     if (pageFrameRef.current) window.cancelAnimationFrame(pageFrameRef.current);
     pageFrameRef.current = window.requestAnimationFrame(() => {
       pageFrameRef.current = null;
       setPageIndex(safeIndex);
     });
-  }, [pages.length]);
+  }, [pages.length, mode, playback.pause]);
 
-  const pageStep = mode === 'double-ltr' || mode === 'double-rtl' ? 2 : 1;
-  const lastPageIndex = pages.length - 1;
-  const spreadOffset = pageStep === 2 && pageOffset ? 1 : 0;
-  const atChapterEnd = mode === 'webtoon'
-    ? webtoonAtEnd
-    : pageIndex + spreadOffset + pageStep - 1 >= lastPageIndex;
-
-  const handleWebtoonPage = useCallback((index, atEnd) => {
-    setWebtoonAtEnd(atEnd);
-    goToPage(index);
-  }, [goToPage]);
-
-  const verifyEnd = useCallback(() => mode !== 'webtoon' || isWebtoonAtEnd(webtoonRootRef.current), [mode, pageIndex]);
-  const previous = useCallback(() => {
-    if (pageIndex > 0) {
-      goToPage(pageIndex - pageStep);
-    } else if (previousChapter) {
-      onOpenChapter?.(previousChapter.id);
-    }
-  }, [goToPage, onOpenChapter, pageIndex, pageStep, previousChapter]);
-
-  const next = useCallback(() => {
-    if (pageIndex + pageStep < pages.length) {
-      goToPage(pageIndex + pageStep);
-    } else if (nextChapter) {
-      onOpenChapter?.(nextChapter.id);
-    }
-  }, [goToPage, nextChapter, onOpenChapter, pageIndex, pageStep, pages.length]);
+  const lastPageIndex = layout.last;
+  const atChapterEnd = mode === 'webtoon' ? webtoonPosition?.atEnd : layout.atEnd(pageIndex);
+  const verifyEnd = useCallback(() => mode !== 'webtoon' || isWebtoonAtEnd(webtoonRootRef.current), [mode, webtoonPosition?.top]);
+  const turn = useCallback((direction) => {
+    playback.pause();
+    if (!pages.length) return;
+    const result = layout.step(pageIndex, direction);
+    const neighbor = direction < 0 ? previousChapter : nextChapter;
+    if (!result.atBoundary) goToPage(result.pageIndex);
+    else if (neighbor) onOpenChapter?.(neighbor.id);
+  }, [layout, pageIndex, pages.length, goToPage, previousChapter, nextChapter, onOpenChapter, playback.pause]);
+  const previous = useCallback(() => turn(-1), [turn]);
+  const next = useCallback(() => turn(1), [turn]);
 
   const scrollWebtoon = useCallback((direction, amount) => {
+    playback.pause();
     const root = webtoonRootRef.current;
-    if (!root?.isConnected) return;
-    const atStart = root.scrollTop <= 4;
-    const atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - 4;
-    if (direction < 0 && atStart) {
-      if (previousChapter) onOpenChapter?.(previousChapter.id);
-      return;
-    }
-    if (direction > 0 && atEnd) {
-      if (nextChapter) onOpenChapter?.(nextChapter.id);
-      return;
-    }
-    const distance = amount === 'page' ? root.clientHeight * 0.85 : 72;
-    root.scrollBy({ top: direction * distance, behavior: 'auto' });
-  }, [nextChapter, onOpenChapter, previousChapter]);
+    if (!root?.isConnected || !webtoonPosition || scrollWebtoonWithCommand(root, direction, amount)) return;
+    const neighbor = direction < 0 ? previousChapter : nextChapter;
+    if (neighbor) onOpenChapter?.(neighbor.id);
+  }, [nextChapter, onOpenChapter, playback.pause, previousChapter, webtoonPosition]);
 
-  const reportProgress = useCallback((position = pageIndex) => {
-    if (!pages.length) return;
-    progressChangeRef.current?.({
-      mangaId: manga.id,
-      chapterId: chapter.id,
-      pageIndex: position,
-      pageCount: pages.length,
-      mode,
-      fitMode,
-      zoom,
-      scrollTop: mode === 'webtoon' ? Number(webtoonRootRef.current?.scrollTop || 0) : 0,
-      scrollRatio: pages.length > 1 ? position / lastPageIndex : 0
-    });
-  }, [chapter.id, fitMode, lastPageIndex, manga.id, mode, pageIndex, pages.length, zoom]);
-
-  useEffect(() => reportProgress(), [reportProgress]);
+  const furthestRef = useRef(Number(initialReaderState?.furthestPageIndex) || 0);
+  const progress = useMemo(() => {
+    if (!pages.length || (mode === 'webtoon' && !webtoonPosition)) return null;
+    return buildReadingProgress({ mangaId: manga.id, chapterId: chapter.id, pageIndex, pageCount: pages.length,
+      furthestPageIndex: furthestRef.current, mode, fitMode, zoom, viewport: webtoonPosition });
+  }, [manga.id, chapter.id, pageIndex, pages.length, mode, fitMode, zoom, webtoonPosition]);
+  const flushProgress = useReaderProgressReporter(progress, onUpdateProgress);
+  useEffect(() => {
+    if (progress) furthestRef.current = progress.furthestPageIndex;
+  }, [progress]);
 
   const onLastPageReady = useContinuousReading({
     enabled: autoNextChapter,
@@ -165,7 +154,7 @@ export default function useReaderController({
     atEnd: atChapterEnd,
     verifyEnd,
     onAdvance: (chapterId) => {
-      reportProgress(lastPageIndex);
+      flushProgress({ pageIndex: lastPageIndex, furthestPageIndex: lastPageIndex, anchorPageIndex: lastPageIndex });
       onOpenChapter?.(chapterId, 'restart');
     }
   });
@@ -202,61 +191,36 @@ export default function useReaderController({
     }
   }, [nextChapter, pageIndex, pages]);
 
-  useEffect(() => {
-    const onKeyDown = (event) => {
-      const command = resolveReaderCommand(event, { shortcuts, mode });
-      if (!command || command.type === 'global') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-
-      if (command.type === 'toggle-chrome') {
-        setOverlaysVisible((visible) => chromePinned ? true : !visible);
-      } else if (command.type === 'exit-reader') {
+  useReaderCommands({
+    mode, shortcuts, blocked: inputBlocked, panelOpen, gamepadBlocked: overlayPinned,
+    actions: {
+      'toggle-playback': playback.toggle,
+      'previous-page': previous,
+      'next-page': next,
+      'previous-chapter': () => { if (previousChapter) onOpenChapter?.(previousChapter.id); },
+      'next-chapter': () => { if (nextChapter) onOpenChapter?.(nextChapter.id); },
+      'scroll-webtoon': ({ direction, amount }) => scrollWebtoon(direction, amount),
+      'toggle-chrome': () => {
+        if (overlaysVisible && !chromePinned) shellRef.current?.focus({ preventScroll: true });
+        setOverlaysVisible(chromePinned || !overlaysVisible);
+      },
+      'toggle-fullscreen': () => {
+        if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+        else document.documentElement.requestFullscreen?.().catch(() => {});
+      },
+      'zoom-in': () => setZoom(value => clamp(value + 0.1, 0.5, 3)),
+      'zoom-out': () => setZoom(value => clamp(value - 0.1, 0.5, 3)),
+      'zoom-reset': () => setZoom(1),
+      'exit-reader': () => {
         if (settingsOpen || secondaryOpen) {
           setSettingsOpen(false);
           setSecondaryOpen(false);
         } else {
           onExit?.();
         }
-      } else if (command.type === 'toggle-fullscreen') {
-        if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-        else document.documentElement.requestFullscreen?.().catch(() => {});
-      } else if (command.type === 'zoom-in') {
-        setZoom((value) => clamp(value + 0.1, 0.5, 3));
-      } else if (command.type === 'zoom-out') {
-        setZoom((value) => clamp(value - 0.1, 0.5, 3));
-      } else if (command.type === 'zoom-reset') {
-        setZoom(1);
-      } else if (command.type === 'previous-chapter') {
-        if (previousChapter) onOpenChapter?.(previousChapter.id);
-      } else if (command.type === 'next-chapter') {
-        if (nextChapter) onOpenChapter?.(nextChapter.id);
-      } else if (command.type === 'scroll-webtoon') {
-        scrollWebtoon(command.direction, command.amount);
-      } else if (command.type === 'previous-page') {
-        const horizontal = event.key === 'ArrowLeft';
-        horizontal && mode === 'double-rtl' ? next() : previous();
-      } else if (command.type === 'next-page') {
-        const horizontal = event.key === 'ArrowRight';
-        horizontal && mode === 'double-rtl' ? previous() : next();
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    chromePinned,
-    mode,
-    next,
-    nextChapter,
-    onExit,
-    onOpenChapter,
-    previous,
-    previousChapter,
-    scrollWebtoon,
-    secondaryOpen,
-    settingsOpen,
-    shortcuts
-  ]);
+    }
+  });
 
   useEffect(() => () => {
     window.clearTimeout(hideTimerRef.current);
@@ -266,7 +230,9 @@ export default function useReaderController({
   return {
     pages,
     pageIndex,
-    pageStep,
+    frame,
+    playback,
+    atChapterEnd,
     mode,
     fitMode,
     zoom,
@@ -284,7 +250,6 @@ export default function useReaderController({
     previousChapter,
     nextChapter,
     webtoonRootRef,
-    handleWebtoonPage,
     onLastPageReady,
     setMode,
     setFitMode,

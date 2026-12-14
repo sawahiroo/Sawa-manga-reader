@@ -26,6 +26,6 @@ describe('third-party notices and credits', () => {
     }
 
     expect(combined).toContain('inspiration');
-    expect(combined).toContain('aucun code');
+    expect(notices).toContain('Sawa does not copy Kavita source code');
   });
 });

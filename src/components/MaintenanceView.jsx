@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import MediaAsset from './MediaAsset.jsx';
+import NamingPlanPanel from './NamingPlanPanel.jsx';
 import {
   AlertIcon,
   BookIcon,
@@ -153,6 +154,7 @@ function IssueSection({ title, description, icon, count, children, action }) {
 }
 
 function MaintenanceView({
+  namingLibrary,
   issues,
   stats,
   syncStatus,
@@ -281,6 +283,8 @@ function MaintenanceView({
           />
         ) : null}
       </div>
+
+      {namingLibrary ? <NamingPlanPanel library={namingLibrary} /> : null}
 
       <IssueSection
         title="Déplacements et éditions"

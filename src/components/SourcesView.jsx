@@ -1,9 +1,12 @@
 import SourcesExplorer from './SourcesExplorer.jsx';
 import SourcesAddonManager from './SourcesAddonManager.jsx';
+import ConnectedLibraryPanel from './ConnectedLibraryPanel.jsx';
 import { SearchIcon, RefreshIcon } from './Icons.jsx';
 
 export default function SourcesView({
   plugin,
+  webSourcesEnabled,
+  connectedAllowed,
   section = 'explorer',
   categories = [],
   defaultCategoryId = '',
@@ -13,8 +16,10 @@ export default function SourcesView({
   initialScrollTop = 0,
   onSectionChange,
   onImported,
+  onOpenLinked,
   onScrollPositionChange
 }) {
+  const activeSection = webSourcesEnabled ? section : 'connected';
   return (
     <section
       className="sources-view"
@@ -27,31 +32,37 @@ export default function SourcesView({
     >
       <div className="sources-view-topbar">
         <div className="sources-view-topbar-copy">
-          <span className="sources-view-kicker">Sources communautaires</span>
-          <h1>Sources web</h1>
-          <p>Recherche, reprise et import dans la bibliotheque locale.</p>
+          <h1>Sources</h1>
         </div>
 
         <div className="sources-view-topbar-actions">
-          <button
+          {webSourcesEnabled && <button
             type="button"
             className={`ghost-button ${section === 'explorer' ? 'active' : ''}`}
             onClick={() => onSectionChange?.('explorer')}
           >
             <SearchIcon size={16} /> Explorer
-          </button>
-          <button
+          </button>}
+          {webSourcesEnabled && <button
             type="button"
             className={`ghost-button ${section === 'catalogue' ? 'active' : ''}`}
             onClick={() => onSectionChange?.('catalogue')}
           >
-            <RefreshIcon size={16} /> Depots et extensions
+            <RefreshIcon size={16} /> Dépôts et extensions
+          </button>}
+          <button type="button" className={`ghost-button ${activeSection === 'connected' ? 'active' : ''}`}
+            onClick={() => onSectionChange?.('connected')}>
+            Bibliothèque connectée
           </button>
         </div>
       </div>
 
       <div className="sources-view-panel">
-        {section === 'catalogue' ? (
+        {activeSection === 'connected' ? (
+          connectedAllowed
+            ? <ConnectedLibraryPanel webSourcesEnabled={webSourcesEnabled} onOpenLinked={onOpenLinked} />
+            : <p>Ouvre un onglet public pour accéder à la bibliothèque connectée.</p>
+        ) : activeSection === 'catalogue' ? (
           <SourcesAddonManager plugin={plugin} onOpenSources={() => onSectionChange?.('explorer')} />
         ) : (
           <SourcesExplorer

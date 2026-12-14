@@ -6,13 +6,15 @@ if (!isMainThread) {
   const sourceRuntime = require('./sourceRuntime.cjs');
   (async () => {
     try {
-      const before = sourceRuntime.loadSourcesState().seriesLinks;
-      const links = sourceRuntime.reconcileSeriesLinksWithLibrary(workerData?.mangas || []);
-      await sourceRuntime.flushSourcesStateWrites();
+      const state = workerData?.state;
+      const before = (state || sourceRuntime.loadSourcesState()).seriesLinks;
+      const links = sourceRuntime.reconcileSeriesLinksWithLibrary(workerData?.mangas || [], state);
+      if (!state) await sourceRuntime.flushSourcesStateWrites();
       parentPort.postMessage({
         ok: true,
         changed: JSON.stringify(before) !== JSON.stringify(links),
-        linkCount: links.length
+        linkCount: links.length,
+        ...(state ? { links } : {})
       });
     } catch (error) {
       parentPort.postMessage({
@@ -29,7 +31,7 @@ function reconcileSourceLinksInWorker(mangas = [], options = {}) {
   const workerPath = options.workerPath || path.join(__dirname, 'sourceLinkReconcileWorker.cjs');
   return new Promise((resolve, reject) => {
     const worker = new WorkerClass(workerPath, {
-      workerData: { mangas, userDataPath: options.userDataPath || null }
+      workerData: { mangas, userDataPath: options.userDataPath || null, state: options.state || null }
     });
     worker.unref?.();
     let settled = false;

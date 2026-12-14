@@ -382,5 +382,6 @@ module.exports = {
   replaceManagedCovers,
   recoverManagedCoverTransaction,
   sha256Buffer,
+  sha256File,
   stageBackupImport
 };
