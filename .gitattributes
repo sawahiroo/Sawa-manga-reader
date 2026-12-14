@@ -427,26 +427,70 @@ NOTICE*             text eol=lf
 # 19. GITHUB LINGUIST CLASSIFICATION
 # =============================================================================
 
-# Documentation
-docs/**             linguist-documentation
-*.md                linguist-documentation
-*.markdown          linguist-documentation
+# JavaScript
+*.js    linguist-language=JavaScript linguist-detectable=true
+*.jsx   linguist-language=JavaScript linguist-detectable=true
+*.mjs   linguist-language=JavaScript linguist-detectable=true
+*.cjs   linguist-language=JavaScript linguist-detectable=true
 
-# SVG assets should not distort repository language statistics
+# TypeScript
+*.ts    linguist-language=TypeScript linguist-detectable=true
+*.tsx   linguist-language=TypeScript linguist-detectable=true
+*.mts   linguist-language=TypeScript linguist-detectable=true
+*.cts   linguist-language=TypeScript linguist-detectable=true
+
+# Rust - Sawa Native Core
+*.rs    linguist-language=Rust linguist-detectable=true
+
+# Python - Sawa Vision
+*.py    linguist-language=Python linguist-detectable=true
+*.pyi   linguist-language=Python linguist-detectable=true
+
+# Web
+*.css   linguist-language=CSS linguist-detectable=true
+*.scss  linguist-language=SCSS linguist-detectable=true
+*.html  linguist-language=HTML linguist-detectable=true
+
+# JVM - actual source files only
+*.java  linguist-language=Java linguist-detectable=true
+*.kt    linguist-language=Kotlin linguist-detectable=true
+*.kts   linguist-language=Kotlin linguist-detectable=true
+
+# Database
+*.sql   linguist-language=SQL linguist-detectable=true
+
+# Automation
+*.sh    linguist-language=Shell linguist-detectable=true
+*.ps1   linguist-language=PowerShell linguist-detectable=true
+*.nsi   linguist-language=NSIS linguist-detectable=true
+*.nsh   linguist-language=NSIS linguist-detectable=true
+
+# Documentation
+docs/**             linguist-documentation=true
+*.md                linguist-documentation=true
+*.markdown          linguist-documentation=true
+
+# Visual assets
 *.svg               linguist-detectable=false
 
+# IDE metadata
+.idea/**            linguist-detectable=false
+.vscode/**          linguist-detectable=false
+
 # Generated outputs
-/dist/**            linguist-generated=true
-/dist-electron/**   linguist-generated=true
-/release/**         linguist-generated=true
-/release-backend/** linguist-generated=true
-/release-installer/** linguist-generated=true
-
-# Rust generated outputs
+dist/**             linguist-generated=true
+dist-electron/**    linguist-generated=true
+release/**          linguist-generated=true
+release-backend/**  linguist-generated=true
+release-installer/** linguist-generated=true
 **/target/**        linguist-generated=true
+intelligence/generated/** linguist-generated=true
 
-# Python / Vision generated outputs
-/intelligence/generated/** linguist-generated=true
+# Test reports and temporary outputs
+test-results/**      linguist-generated=true
+playwright-report/** linguist-generated=true
+coverage/**          linguist-generated=true
+_bmad-output/**      linguist-documentation=true
 
 # Generated source maps
 *.map               linguist-generated=true
@@ -461,8 +505,10 @@ uv.lock             linguist-generated=true
 
 # Third-party dependencies and runtimes
 **/node_modules/**  linguist-vendored=true
-/vendor/**          linguist-vendored=true
-/.codex-cache/**    linguist-vendored=true
+vendor/**           linguist-vendored=true
+.codex-cache/**     linguist-vendored=true
+**/.venv/**         linguist-vendored=true
+**/venv/**          linguist-vendored=true
 
 
 # =============================================================================
