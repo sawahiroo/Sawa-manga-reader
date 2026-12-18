@@ -8,6 +8,10 @@ Geist is distributed under the SIL Open Font License 1.1. The complete license i
 
 This project includes or integrates with third-party open-source software. Package versions are resolved by `package-lock.json` and `installer/package-lock.json`.
 
+## Installer Fonts
+
+The Windows setup wizard uses Bodoni Moda, Quicksand and JetBrains Mono under the SIL Open Font License 1.1. The setup and its installed uninstaller carry the upstream license texts. [Bodoni Moda](licenses/BodoniModa-OFL.txt) · [Quicksand](licenses/Quicksand-OFL.txt) · [JetBrains Mono](licenses/JetBrainsMono-OFL.txt)
+
 ## Native Archive Module
 
 The native archive module uses napi-rs under MIT, `rar-reader` 0.1.0 under BSD-2-Clause and `sevenz-rust2` 0.27.0 under Apache-2.0. `Cargo.lock` pins the dependency graph. Each native build collects the lockfile packages’ license and notice files. The Windows and Debian packages install them under `resources/licenses/RUST-LICENSES.txt`. The workspace Rust source keeps archive reading independent of the Node bindings.
@@ -23,7 +27,7 @@ The RAR and 7-Zip command-line tools were used to generate synthetic test fixtur
 - React DOM: renderer DOM integration.
 - Vite: frontend development and production build tooling.
 - SQLite: local relational storage engine.
-- better-sqlite3: native SQLite binding used by Sawa derived storage and Core v2 storage.
+- better-sqlite3: native SQLite binding used by Sawa derived storage and Core 3 storage.
 - PDF.js / `pdfjs-dist`: PDF rendering and extraction support.
 - TanStack Virtual / `@tanstack/react-virtual`: virtualized lists and grids.
 - dnd-kit / `@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities`: drag and drop interactions.
@@ -44,7 +48,7 @@ The RAR and 7-Zip command-line tools were used to generate synthetic test fixtur
 
 ## Optional / Runtime Integrations
 
-- Suwayomi Server: optional/local runtime for Sources web compatibility.
+- Suwayomi Server v2.4.2373: optional local runtime for Web Sources. The packaged JAR matches the upstream release digest `dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e5217`. The release provides the corresponding source. [Suwayomi release and source](https://github.com/Suwayomi/Suwayomi-Server/releases/tag/v2.4.2373) · [MPL 2.0](licenses/Suwayomi-MPL-2.0.txt)
 - Tachiyomi/Mihon ecosystem: compatibility inspiration for source-extension style workflows.
 
 ## Product And UX Inspiration

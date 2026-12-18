@@ -106,3 +106,15 @@ RF-DETR atteint le meilleur F1 global du corpus, avec un fichier de 115 Mio, 712
 La méthode classique obtient le meilleur PSNR sur la perte de contraste, avec 21,20 dB contre 19,61 dB pour ONNX et 18,88 dB pour le scan d’entrée. Sur le défaut combiné, le noyau ONNX relève le F1 d’encrage de 0,8676 à 0,8986. Il le fait reculer de 0,8922 à 0,8797 sur les scans réduits. Les deux restaurations abaissent le PSNR du lot bruité et perdent la correspondance pixel à pixel sur les 28 scans initialement identiques à leur référence. Le noyau ONNX constitue une variante de restauration et d’encrage rapide à évaluer avec un aperçu avant/après. Son démarrage à froid de 100 à 103 ms et son pic RSS d’environ 151 à 153 Mio incluent le coût du moteur d’inférence, malgré les 579 octets du graphe.
 
 Ces mesures caractérisent les motifs synthétiques, les images de 0,25 à 0,52 Mpx et le CPU Windows testé. La qualification sur des scans réels autorisés, les grands formats, le redressement et les fournisseurs GPU reste à mener.
+
+## Runtime de qualification 5.1.0 · 16 décembre 2026
+
+Le script Node utilise le pipeline de Sawa et ONNX Runtime 1.25.1 sur les 112 pages synthétiques CC0. Il vérifie l'empreinte de l'original avant et après le traitement. Sur 416 cases attendues et 479 prédites, 312 sont associées, avec un F1 de 0,697 et 59 pages dont l'ordre est identique à la référence. Dix-neuf pages déclenchent le repli. La détection atteint 17,3 ms en p95.
+
+| Restauration | PSNR | F1 d'encrage | Temps p95 |
+| --- | ---: | ---: | ---: |
+| Entrée | 21,49 dB | 0,9311 | — |
+| Classique | 21,92 dB | 0,9334 | 23,7 ms |
+| ONNX CPU | 22,23 dB | 0,9560 | 76,3 ms |
+
+Le pic RSS du processus de mesure est de 147,8 Mio. Un test ajouté à la suite finale vérifie aussi une composition RVB où un cadre contient des détails de texte. DirectML a été essayé dans l'application Windows lors de la campagne précédente. Les résultats actuels concernent les synthèses autorisées. Les scans réels, la qualité des très grands formats, CUDA et CoreML restent à qualifier. Les performances GPU varient avec le pilote et les dimensions de l'image. [Script runtime](../../intelligence/measure_runtime.mjs) · [Test classique](../../tests/vision-classic.test.js) · [Résultats de stabilisation](TEST_RESULTS.md)

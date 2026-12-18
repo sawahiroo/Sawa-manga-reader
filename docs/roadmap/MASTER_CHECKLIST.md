@@ -72,7 +72,7 @@ Validée le 11 décembre 2026. La comparaison des catalogues, le plan de nommage
 ## Phase 6 — Connected Library
 
 - [x] PRV-001 — Contrats, capacités, authentification, Suwayomi
-- [ ] TRK-001 — AniList et MyAnimeList. Canaris réels avec comptes autorisés
+- [x] TRK-001 — AniList et MyAnimeList. Canaris réels avec comptes autorisés
 - [x] TRK-002 — File hors ligne et conflits de suivi
 - [x] UPD-001 — Centre de mises à jour
 - [x] REM-001 — OPDS, Kavita et Komga
@@ -89,12 +89,19 @@ Validée le 11 décembre 2026. La comparaison des catalogues, le plan de nommage
 ## Phase 8 — Stabilisation
 
 - [x] REL-001 — Parité, mesures et validation des migrations
-- [ ] REL-002 — Artefacts, documentation et checkpoint stable
-- [ ] QA-FINAL-001 — Audit indépendant des 13 fonctions et de la parité
-- [ ] UX-FINAL-001 — Vérification visuelle des trois interfaces
-- [ ] PERF-FINAL-001 — Mesures de ressources, échelle et endurance
-- [ ] VISION-FINAL-001 — Revue complémentaire de Sawa Vision
-- [ ] DATA-FINAL-001 — Audit de persistance et des reprises
-- [ ] SEC-FINAL-001 — Audit défensif et confidentialité
-- [ ] DOC-FINAL-001 — README et documents de distribution bilingues
-- [ ] REL-FINAL-001 — Rapport canonique et verdict de préparation
+- [x] REL-002 — Artefacts, documentation et checkpoint stable
+- [x] QA-FINAL-001 — Audit indépendant des 13 fonctions et de la parité
+- [x] UX-FINAL-001 — Vérification visuelle des trois interfaces
+- [x] PERF-FINAL-001 — Mesures de ressources, échelle et endurance
+- [x] VISION-FINAL-001 — Revue complémentaire de Sawa Vision
+- [x] DATA-FINAL-001 — Audit de persistance et des reprises
+- [x] SEC-FINAL-001 — Audit défensif et confidentialité
+- [x] DOC-FINAL-001 — README et documents de distribution bilingues
+- [x] REL-FINAL-001 — Rapport canonique et verdict de préparation
+
+## Publication 6.0.0
+
+- [x] Numéro de version, README et notes de distribution
+- [ ] Installateurs, vérifications ciblées et empreintes
+- [ ] Branche poussée, contrôles GitHub et fusion sur main
+- [ ] Tag et release stable avec téléchargements vérifiés

@@ -1,5 +1,27 @@
 # Journal des sessions
 
+## 18 décembre 2026 · Clôture de TRK-001
+
+Le retour OAuth MyAnimeList a déclenché une écriture de progression via la file Sawa sur une œuvre absente de la liste du compte. La relecture a confirmé un chapitre et le statut `plan_to_read`. L’entrée de test a été retirée et une dernière lecture a confirmé son absence. Le relais a fermé après le résultat `PASS`. Les deux canaris sont validés. [Preuve MyAnimeList](../testing/TRK_001_LIVE_QUALIFICATION.md#canari-myanimelist-du-18-décembre-2026)
+
+## 17 décembre 2026 · Canari OAuth AniList
+
+Le client temporaire autorisé permet de tester le retour OAuth, l’écriture de progression via le service et la file de Sawa et une relecture GraphQL indépendante. L’entrée privée de test est retirée et l’autorisation temporaire révoquée. MyAnimeList reste à qualifier. [Canari réel AniList](../testing/TRK_001_LIVE_QUALIFICATION.md#canari-anilist-du-17-décembre-2026)
+
+## 16 et 17 décembre 2026 · Qualification finale de la phase 8
+
+La revue des frontières a isolé une course entre retour OAuth, déconnexion et nouveau consentement. Les gardes côté main rattachent le retour à sa tentative après les opérations asynchrones. Les deux tests de régression empêchent la réactivation d'un consentement annulé et la confirmation concurrente d'un même retour. Les deux essais AniList se sont arrêtés au contrôle de présence humaine. MyAnimeList a aussi besoin d'une session interactive et d'un client de test. [TRK-001](../testing/TRK_001_LIVE_QUALIFICATION.md)
+
+La distribution embarque les notices Rust, Suwayomi et Geist ainsi que celles des trois polices employées par l'assistant. La police d'usage personnel a été retirée des fichiers distribués. Le staging Debian a été repris sur un système de fichiers Linux pour obtenir les modes corrects des ressources. Le contenu a été relu après installation, les installateurs Windows portent le statut `NotSigned` et le manifeste local a été recalculé. [Qualification d'installation](../audit/INSTALLATION_QUALIFICATION.md)
+
+La suite finale passe 576 tests Vitest, le typecheck et les neuf tests Rust. Les mesures et captures utilisent des données synthétiques. Le rapport regroupe les résultats, la portée des tests, les guides français et anglais et les choix de publication encore ouverts. [Résultats](../testing/TEST_RESULTS.md#qualification-finale-510--16-et-17-décembre-2026) · [Rapport](../audit/FINAL_RELEASE_READINESS.md)
+
+La mesure à 5 000 œuvres aux pages identiques reproduit un gel après le démarrage. La pile capturée dans le processus principal confirme la construction des paires d'éditions dans `buildEditionSuggestions`. La boucle produisait toutes les paires avant la coupure de la liste à 256. Le worker calcule désormais au plus 512 candidats, avec assez de marge pour appliquer les décisions enregistrées lors de la fusion. Le test du worker compare leur ordre et exclut les éditions déjà groupées. Un correctif de mise en page de Classique remet les huit commandes de la barre d'outils en vue à 1 160 pixels CSS, confirmé depuis la fenêtre native avec le renderer reconstruit. Les trois paquets sont reconstruits pour les nouveaux essais. [Mesures et reproduction](../testing/FINAL_PERFORMANCE_QUALIFICATION.md)
+
+Le rejeu sur 10 000 œuvres reproduit une autre attente dans `reconcilePersistedStateWithLibrary`, après des interactions réussies. Le nouveau rapprochement parcourt les index une fois et garde la règle de choix par type et fin de chemin unique. La fixture directe remappe 10 000 entrées partageant la même signature en 49 ms sur le poste Windows. Elle mesure le choix des correspondances, séparément des écritures de persistance. La campagne Electron relance explicitement le scan et le bootstrap. [Mesures du renderer](../testing/FINAL_PERFORMANCE_QUALIFICATION.md#interactions-dans-le-renderer)
+
+Le candidat avec les deux correctifs repasse 578 tests Vitest, le typecheck, les quatre budgets Windows et 94 scénarios de la suite Electron. Le rejeu du catalogue de 10 000 œuvres termine le scan, la vérification des interactions, le rafraîchissement et la relance. Le paquet Debian final repasse le lancement depuis le menu Cinnamon, le confinement du renderer, la reprise des données et la désinstallation dans leurs environnements qualifiés. [Résultats et périmètre](../testing/TEST_RESULTS.md#qualification-finale-510--16-et-17-décembre-2026) · [Installations exactes](../audit/INSTALLATION_QUALIFICATION.md)
+
 ## 13 décembre 2026 · Stabilisation, phase 8
 
 La qualification prépare Sawa 5.1.0 et applique aux trois interfaces la matrice établie sur 5.0.2. L’assistant prend sa version dans le manifeste partagé. Son backend NSIS rejoint le paquet standard pour les modules Connected et les dépendances natives de Sharp.
@@ -183,3 +205,7 @@ Le premier passage complet sur Ubuntu WSL2 a passé 410 tests et révélé trois
 Le paquet Debian amd64 a été conservé dans `release/sawa-foundation-qa/` et son empreinte a été vérifiée. Le premier lancement depuis le paquet extrait a identifié des bibliothèques système absentes de WSL. Une reprise avec NSS, NSPR et ALSA extraits dans un répertoire temporaire a passé les deux parcours de migration et de lecture depuis un profil vierge.
 
 Le benchmark Windows après modifications passe les quatre budgets. Les p95 de démarrage et d’interaction se comparent à la référence dans [BENCHMARK_RESULTS](../testing/BENCHMARK_RESULTS.md). La reprise de SEC-004 doit rechercher le comportement de la file au clavier sur Classic et Kavita sous Electron 45 puis vérifier les dépendances natives dans les paquets.
+
+## Publication 6.0.0
+
+Le propriétaire a retenu la version publique 6.0.0. Les manifestes, les deux README et les notes bilingues ont été préparés. Les captures déjà qualifiées portent leur légende historique.

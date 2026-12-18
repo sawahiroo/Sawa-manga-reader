@@ -93,13 +93,16 @@ function stageB(backendExe) {
     files: [
       'main/**/*',
       'dist-ui/**/*',
-      'ui/fonts/**/*',
       'package.json',
     ],
     extraResources: [
       { from: backendExe, to: 'backend/installer-backend.exe' },
       { from: 'build/LICENSE.txt', to: 'LICENSE.txt' },
       { from: 'README.md', to: 'README.md' },
+      { from: 'THIRD_PARTY_NOTICES.md', to: 'licenses/THIRD_PARTY_NOTICES.md' },
+      { from: 'licenses/BodoniModa-OFL.txt', to: 'licenses/BodoniModa-OFL.txt' },
+      { from: 'licenses/Quicksand-OFL.txt', to: 'licenses/Quicksand-OFL.txt' },
+      { from: 'licenses/JetBrainsMono-OFL.txt', to: 'licenses/JetBrainsMono-OFL.txt' },
       { from: 'electron/services', to: 'services' },
       { from: 'electron/ipc/rendererBoundary.cjs', to: 'desktop-ipc/rendererBoundary.cjs' },
     ],

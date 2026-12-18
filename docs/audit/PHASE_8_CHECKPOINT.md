@@ -1,6 +1,6 @@
 # Checkpoint de stabilisation · Sawa 5.1.0
 
-La phase 8 qualifie l’état de travail de `codex/sawa-architecture-migration` au-dessus de `28ceabd`. La comparaison part de la référence Sawa 5.0.2 (`12ae440`). La version mineure 5.1.0 regroupe les nouvelles fonctions de bibliothèque, de lecture, de profils, de sources et de Vision. Le numéro affiché dans l’application et l’assistant provient de la version racine. [Registre des tâches](../roadmap/TASK_REGISTRY.md)
+La campagne initiale de phase 8 du 13 décembre 2026 qualifie l’état de travail de `codex/sawa-architecture-migration` au-dessus de `28ceabd`. La comparaison part de la référence Sawa 5.0.2 (`12ae440`). La version mineure 5.1.0 regroupe les nouvelles fonctions de bibliothèque, de lecture, de profils, de sources et de Vision. Les paquets reconstruits le 16 décembre ont leurs propres empreintes et preuves. [Qualification finale](FINAL_RELEASE_READINESS.md) · [Registre des tâches](../roadmap/TASK_REGISTRY.md)
 
 ## Données, confidentialité et retour arrière
 
@@ -20,7 +20,7 @@ La restauration relit les états Connected et Vision de deux profils sur la mêm
 
 Les essais Electron utilisent des bibliothèques synthétiques, des profils isolés et des sorties de test distinctes. Les installations se font dans des machines jetables. Le dossier de qualification conserve les artéfacts et leurs empreintes SHA-256. [Guide de développement](../development/DEVELOPMENT_GUIDE.md) · [Matrice de parité](FEATURE_PARITY.md) · [Résultats de tests](../testing/TEST_RESULTS.md) · [Benchmarks](../testing/BENCHMARK_RESULTS.md)
 
-## Artéfacts de qualification
+## Artefacts historiques du 13 décembre
 
 | Cible | Fichier sous `release/phase8` | SHA-256 |
 | --- | --- | --- |
@@ -30,9 +30,9 @@ Les essais Electron utilisent des bibliothèques synthétiques, des profils isol
 
 Le module de migration dans l’archive de chaque paquet correspond au fichier qualifié. Les paquets embarquent les composants Connected, le module natif par plateforme et ses notices. Le modèle Vision facultatif se configure séparément. [Configuration du modèle](../architecture/VISION.md#activer-le-modèle-local-facultatif)
 
-Le manifeste `release/phase8/SHA256SUMS.txt` couvre les trois fichiers d’installation et la carte de blocs du NSIS standard. Les deux exécutables Windows portent le statut Authenticode `NotSigned`. Les journaux de build et d’installation sont conservés à côté des paquets dans le dossier local de qualification.
+Le manifeste local `release/phase8/SHA256SUMS.txt` garde les empreintes des artefacts du 16 décembre. Le manifeste `release/phase8/SHA256SUMS-20261217-final.txt` couvre les trois paquets du dernier candidat et la carte de blocs du NSIS standard. [Empreintes et signatures du candidat actuel](FINAL_RELEASE_READINESS.md#distribution)
 
-## Installations et compatibilité
+## Installations historiques du 13 décembre
 
 Le NSIS standard final réalise une installation fraîche, une désinstallation et une mise à niveau de 5.0.2 vers 5.1.0 sous Windows Server 2025 Desktop x64. Neuf parcours s’exécutent depuis l’installation. Le profil de mise à niveau conserve le favori, la reprise et l’empreinte de l’image, puis lit progression et état personnel dans SQLite. Le module Rust lié statiquement charge les archives Unicode sur le système Windows vierge.
 

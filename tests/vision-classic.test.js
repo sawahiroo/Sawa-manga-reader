@@ -66,6 +66,25 @@ describe('classical Vision panel detection', () => {
 });
 
 describe('classical Vision restoration', () => {
+  it('keeps distinct colours on an illustrated page with an inset panel and lettering', async () => {
+    const page = await raster(480, 720,
+      frame(24, 24, 432, 286, '#283747', '#5082bd')
+      + frame(283, 125, 144, 151, '#283747', '#e7aa65')
+      + frame(24, 340, 432, 346, '#283747', '#73ad8a')
+      + '<text x="70" y="605" fill="#253f36" font-size="24">En route vers l’aube</text>');
+    const sourceHash = sha(page);
+    const { images } = await enhancePage(page, { exposure: 8, contrast: 12, denoise: 18 });
+    expect(images).toHaveLength(1);
+    const variant = images[0];
+    expect(await sharp(variant.bytes).metadata()).toMatchObject({ format: 'png', width: 480, height: 720, channels: 3 });
+    const pixel = (left, top) => sharp(variant.bytes).extract({ left, top, width: 1, height: 1 }).raw().toBuffer();
+    const [blue, amber, green] = await Promise.all([pixel(100, 150), pixel(380, 185), pixel(240, 475)]);
+    expect(blue[2]).toBeGreaterThan(blue[0] + 35);
+    expect(amber[0]).toBeGreaterThan(amber[2] + 50);
+    expect(green[1]).toBeGreaterThan(green[0] + 25);
+    expect(sha(page)).toBe(sourceHash);
+  });
+
   it('creates a PNG variant after exposure, crop, contrast and upscale while preserving the original', async () => {
     const page = await raster(400, 600, frame(55, 60, 287, 475, '#282828', '#9d8680'));
     const originalHash = sha(page);

@@ -32,6 +32,12 @@ extraResources:
     to: "LICENSE.txt"
   - from: "packages/native/RUST-LICENSES.txt"
     to: "licenses/RUST-LICENSES.txt"
+  - from: "THIRD_PARTY_NOTICES.md"
+    to: "licenses/THIRD_PARTY_NOTICES.md"
+  - from: "src/assets/fonts/Geist-LICENSE.txt"
+    to: "licenses/Geist-OFL.txt"
+  - from: "licenses/Suwayomi-MPL-2.0.txt"
+    to: "licenses/Suwayomi-MPL-2.0.txt"
 
 asarUnpack:
   - "packages/native/archive.node"

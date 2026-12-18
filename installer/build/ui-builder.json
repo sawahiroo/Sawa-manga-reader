@@ -10,7 +10,6 @@
   "files": [
     "main/**/*",
     "dist-ui/**/*",
-    "ui/fonts/**/*",
     "package.json"
   ],
   "extraResources": [
@@ -25,6 +24,22 @@
     {
       "from": "README.md",
       "to": "README.md"
+    },
+    {
+      "from": "THIRD_PARTY_NOTICES.md",
+      "to": "licenses/THIRD_PARTY_NOTICES.md"
+    },
+    {
+      "from": "licenses/BodoniModa-OFL.txt",
+      "to": "licenses/BodoniModa-OFL.txt"
+    },
+    {
+      "from": "licenses/Quicksand-OFL.txt",
+      "to": "licenses/Quicksand-OFL.txt"
+    },
+    {
+      "from": "licenses/JetBrainsMono-OFL.txt",
+      "to": "licenses/JetBrainsMono-OFL.txt"
     },
     {
       "from": "electron/services",

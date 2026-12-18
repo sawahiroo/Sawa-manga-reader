@@ -20,7 +20,10 @@ function makeHarness(initialState, mangas, workerResult, options = {}) {
       return sources;
     },
     getContextSignature: options.getContextSignature,
-    worker: typeof workerResult === 'function' ? workerResult : async () => workerResult
+    worker: async (input) => ({
+      editionSuggestions: [],
+      ...(typeof workerResult === 'function' ? await workerResult(input) : workerResult)
+    })
   });
   return { service, getState: () => state, getSources: () => sources };
 }

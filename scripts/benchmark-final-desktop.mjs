@@ -14,7 +14,10 @@ import {
 } from '../tests/e2e/electronFixture.js';
 
 const execute = promisify(execFile);
-const [mode, ...requestedSizes] = process.argv.slice(2);
+const [mode, ...options] = process.argv.slice(2);
+const identicalImages = options.includes('--identical-images');
+const refreshLibrary = options.includes('--refresh-library');
+const requestedSizes = options.filter(option => !['--identical-images', '--refresh-library'].includes(option));
 const sizes = requestedSizes.length ? requestedSizes.map(Number) : [100, 500, 1000, 5000, 10000];
 const reader = '.reader-stage';
 const shelf = '.library-view .manga-grid-virtual [data-manga-id]';
@@ -96,14 +99,20 @@ async function elapsed(action) {
 async function grow(profile, size) {
   const state = readFixtureState(profile);
   const library = fixtureLibraryRoot(profile);
-  const png = await fs.readFile(path.join(library, 'Etoile du Matin', 'Chapitre 01', '001.png'));
+  const repeatedImage = identicalImages ? await fs.readFile(path.join(library, 'Etoile du Matin', 'Chapitre 01', '001.png')) : null;
   for (let group = 6; group < size; group += 32) {
     await Promise.all(Array.from({ length: Math.min(32, size - group) }, async (_, offset) => {
       const index = group + offset;
       const series = path.join(library, `Série Mesure ${String(index + 1).padStart(5, '0')}`);
       const chapter = path.join(series, 'Chapitre 01');
       await fs.mkdir(chapter, { recursive: true });
-      await fs.writeFile(path.join(chapter, '001.png'), png);
+      const page = path.join(chapter, '001.png');
+      if (repeatedImage) {
+        await fs.writeFile(page, repeatedImage);
+      } else {
+        const background = { r: (index >> 8) & 255, g: index & 255, b: (index * 19) & 255 };
+        await sharp({ create: { width: 48, height: 72, channels: 3, background } }).png().toFile(page);
+      }
       state.metadata[makeFixtureId('manga', series)] = { title: path.basename(series), author: `Aoi ${index % 11}`, genres: [index % 3 === 0 ? 'Aventure' : 'Mystère'] };
     }));
   }
@@ -122,16 +131,19 @@ async function libraryInteractions(page) {
   const sorted = [];
   const search = [];
   const select = [];
+  let sortsDuringIdentityAnalysis = 0;
   const ipc = { recommendations: [], statistics: [] };
   const input = page.locator('.search-experience input[role="combobox"]');
   const suggestions = page.locator('.search-suggestions [role="option"]').first();
   const selection = page.getByRole('toolbar', { name: 'Actions sur la selection' });
   for (let index = 0; index < 5; index++) {
     const previous = await page.locator(shelf).first().getAttribute('data-manga-id');
+    const identityPending = identicalImages && await page.evaluate(() => window.finalQaIdentityResult === null);
     sorted.push(await elapsed(async () => {
       await sort.selectOption(index % 2 === 0 ? 'title-desc' : 'title-asc');
       await expect(page.locator(shelf).first()).not.toHaveAttribute('data-manga-id', previous);
     }));
+    if (identityPending && await page.evaluate(() => window.finalQaIdentityResult === null)) sortsDuringIdentityAnalysis++;
     search.push(await elapsed(async () => {
       await input.fill('Étoile');
       await suggestions.waitFor();
@@ -155,7 +167,7 @@ async function libraryInteractions(page) {
       return { ms: Math.round(performance.now() - start), status: value?.ok ?? null };
     }));
   }
-  return { sorted, search, select, ipc };
+  return { sorted, search, select, ipc, sortsDuringIdentityAnalysis };
 }
 
 async function benchmarkLibrary(size) {
@@ -165,15 +177,51 @@ async function benchmarkLibrary(size) {
     await grow(profile, size);
     running = await launchSawa(profile, { SAWA_PACKAGED_EXE: '' });
     const { page, application, usableMs } = running;
-    const actual = await page.evaluate(async () => (await window.mangaAPI.bootstrap()).library.allMangas.length);
+    const categoryTag = page.locator('.category-count').filter({ hasText: new RegExp(`^${size}$`) }).first();
+    await categoryTag.waitFor();
+    const actual = Number(await categoryTag.textContent());
     assert.equal(actual, size);
+    if (identicalImages) {
+      await page.evaluate(() => {
+        const start = performance.now();
+        window.finalQaIdentityResult = null;
+        void window.mangaAPI.analyzeIdentities().then(result => {
+          window.finalQaIdentityResult = { ok: result?.ok, stale: result?.stale,
+            elapsedMs: Math.round(performance.now() - start), suggestions: result?.suggestions?.length };
+        }, () => { window.finalQaIdentityResult = { ok: false }; });
+      });
+    }
+    const timings = await libraryInteractions(page);
+    report({ kind: 'libraryInteractions', size, ...timings });
+    if (identicalImages) {
+      const completed = await page.waitForFunction(() => window.finalQaIdentityResult, undefined, { timeout: 90_000 });
+      const analysis = await completed.jsonValue();
+      await completed.dispose();
+      assert.equal(analysis.ok, true, JSON.stringify(analysis));
+      assert.ok(analysis.suggestions > 0 && analysis.suggestions <= 256, JSON.stringify(analysis));
+      assert.ok(timings.sortsDuringIdentityAnalysis > 0, 'No sort completed while the identity request was pending.');
+      report({ kind: 'identityStress', size, ...analysis, sortsDuringIdentityAnalysis: timings.sortsDuringIdentityAnalysis });
+    }
+    if (refreshLibrary) {
+      const refreshed = await page.evaluate(async () => {
+        const startedAt = performance.now();
+        const scan = await window.mangaAPI.forceRescan();
+        const scanMs = Math.round(performance.now() - startedAt);
+        const refreshStartedAt = performance.now();
+        const payload = await window.mangaAPI.bootstrap();
+        return { scanOk: scan?.ok, scanMs, refreshMs: Math.round(performance.now() - refreshStartedAt),
+          works: payload?.library?.allMangas?.length };
+      });
+      assert.equal(refreshed.scanOk, true);
+      assert.equal(refreshed.works, size);
+      report({ kind: 'libraryRefresh', size, ...refreshed });
+    }
     const idle = [];
     for (let sample = 0; sample < 3; sample++) {
       await delay(1500);
       idle.push(await snapshot(application));
     }
     report({ kind: 'libraryResources', size, usableMs: Math.round(usableMs), idle, idleCpuPercentOfOneCore: idle.slice(1).map((current, index) => cpuInterval(idle[index], current)) });
-    const timings = await libraryInteractions(page);
     await page.locator('.sort-select').first().selectOption('title-asc');
     const thumbnail = page.locator(shelf).first().locator('img').first();
     const visibleThumbnailMs = await elapsed(() => readyImage(thumbnail));

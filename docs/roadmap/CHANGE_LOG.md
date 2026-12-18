@@ -1,5 +1,13 @@
 # Journal des changements de migration
 
+## 16 et 17 décembre 2026
+
+- Le diagnostic du gel observé sur 5 000 œuvres aux médias identiques retrouve la comparaison d’éditions dans le processus principal. La construction des suggestions passe dans le worker d’identité et ne prépare que les dernières paires dont la fusion peut avoir besoin. La limite persistée et les décisions du profil sont conservées. Les commandes de Classique se réorganisent à la largeur de fenêtre minimale. [Mesures et reproduction](../testing/FINAL_PERFORMANCE_QUALIFICATION.md)
+- Le rejeu sur 10 000 œuvres retrouve une autre attente au rapprochement de deux index de scan. Le nouvel index de correspondance sépare le type d'entrée, l'identifiant de contenu et la fin normalisée du chemin. Une ancienne entrée unique garde sa priorité. Les fins de chemin ambiguës restent sans remappage. [Tests de l'index](../../tests/library-scanner-scan-index.test.js)
+- Sécurisation des retours de consentement pendant une déconnexion ou le remplacement du compte. Ajout de contrôles ciblés des erreurs d'écriture après démarrage d'une copie et d'une composition RVB dans Vision. [Sécurité et persistance](../audit/FINAL_SECURITY_DATA_AUDIT.md)
+- Reconstruction des deux installateurs Windows et du paquet Debian avec notices, retrait de la police d'usage personnel des paquets, et normalisation des permissions lors du staging Linux. Mise à jour des README, des captures et des procédures françaises et anglaises. [Distribution](../audit/FINAL_RELEASE_READINESS.md#distribution)
+- Ajout du rapport de qualification, des relevés Electron, du protocole de suivi réel et du verdict. [Rapport de clôture](../audit/FINAL_RELEASE_READINESS.md)
+
 ## 13 décembre 2026
 
 - Stabilisation aligne les manifestes, l’application et l’assistant sur 5.1.0. Le backend NSIS embarque les modules Connected, déballe les dépendances natives de Sharp et charge le lecteur d’archives Rust avec le runtime MSVC lié statiquement. Le passage à Core 3 prend l’instantané avant la conversion d’un profil Core 2 et retente la capture sur l’état courant quand la conversion a été différée. Les recommandations suivent le catalogue public et les révisions de l’état du profil. [Checkpoint de stabilisation](../audit/PHASE_8_CHECKPOINT.md)
@@ -59,3 +67,7 @@
 - ARC-005 extrait le modèle des espaces et onglets et réunit la définition des raccourcis du lecteur et des paramètres.
 - JOB-001 borne l’exécution simultanée et distingue les tâches à relancer des annulations à préserver après redémarrage.
 - SEC-005 active la sandbox de l’assistant, vérifie les canaux synchrones et regroupe le build trois étages dans un dossier de sortie isolable.
+
+## Publication 6.0.0
+
+Adoption du numéro public 6.0.0 pour la refonte validée. Les 64 tâches et les tests du candidat de développement 5.1.0 restent datés à leur campagne.

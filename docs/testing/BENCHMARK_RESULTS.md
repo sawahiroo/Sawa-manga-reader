@@ -72,3 +72,17 @@ La mesure finale est exécutée après la correction du tableau de bord et la re
 | Démarrage neuf | Démarrage chaud | Mutations | Recherche | Sélection | Sélection du coffre |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 891 ms | 1 039 ms | 12 ms | 13 ms | 78 ms | 45 ms |
+
+## Mesures complémentaires du candidat 5.1.0
+
+La campagne complémentaire conserve le comparatif ci-dessus comme référence du budget. Elle ajoute les scans de 100 à 10 000 œuvres, la lecture avec 1 à 20 onglets, les relevés des processus et la vérification d'arrêt. Le protocole complémentaire indique les dimensions des images et distingue les mesures CPU, GPU et de mémoire des budgets renderer. [Mesures complémentaires](FINAL_PERFORMANCE_QUALIFICATION.md) · [Verdict de qualification](../audit/FINAL_RELEASE_READINESS.md)
+
+## Rejeu des budgets après les correctifs du 17 décembre 2026
+
+Les quatre scénarios repassent sur Windows depuis les sources du candidat, avec un profil synthétique neuf pour chaque campagne. Le journal relève zéro tâche renderer au-dessus de 50 ms pour les scénarios qui l'instrumentent et zéro fenêtre bloquée.
+
+| Démarrage neuf p95 | Démarrage chaud p95 | Mutations p95 | Recherche p95 | Sélection p95 | Coffre p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 459 ms | 1 043 ms | 1 ms | 8 ms | 49 ms | 35 ms |
+
+Les mesures portent sur les fixtures des budgets de référence. Les relevés à 5 000 et 10 000 œuvres utilisent un protocole distinct. [Performances complémentaires](FINAL_PERFORMANCE_QUALIFICATION.md)

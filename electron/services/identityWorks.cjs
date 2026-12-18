@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 
+const MAX_IDENTITY_SUGGESTIONS = 256;
+
 function uniqueStrings(values) {
   return [...new Set((Array.isArray(values) ? values : [])
     .map((value) => String(value || '').trim())
@@ -239,15 +241,16 @@ function deriveChapterMoves(previousRecord = {}, currentRecord = {}) {
   return moves;
 }
 
-function buildEditionSuggestions(records = {}, workGroups = {}) {
-  const values = Object.values(records || {}).filter((record) => record?.mangaId);
+function buildEditionSuggestions(records = {}, workGroups = {}, limit = Infinity) {
   const grouped = new Set(Object.values(workGroups || {}).flatMap((group) => group?.editionIds || []));
+  const values = Object.values(records || {}).filter((record) => record?.mangaId && !grouped.has(record.mangaId));
   const suggestions = [];
-  for (let leftIndex = 0; leftIndex < values.length; leftIndex += 1) {
-    for (let rightIndex = leftIndex + 1; rightIndex < values.length; rightIndex += 1) {
+  const createdAt = new Date().toISOString();
+  // The persisted list keeps the tail. Visit it first without constructing all matching pairs.
+  for (let leftIndex = values.length - 2; leftIndex >= 0 && suggestions.length < limit; leftIndex -= 1) {
+    for (let rightIndex = values.length - 1; rightIndex > leftIndex && suggestions.length < limit; rightIndex -= 1) {
       const left = values[leftIndex];
       const right = values[rightIndex];
-      if (grouped.has(left.mangaId) || grouped.has(right.mangaId)) continue;
       const classification = classifyIdentityPair(left, right);
       if (classification.kind === 'blocked-vault') continue;
       const coherence = metadataCoherence(left, right);
@@ -267,11 +270,11 @@ function buildEditionSuggestions(records = {}, workGroups = {}) {
         reasons: classification.reasons.length
           ? classification.reasons
           : (coherence.externalMatch ? ['identifiant-externe'] : ['titre', 'auteur']),
-        createdAt: new Date().toISOString()
+        createdAt
       });
     }
   }
-  return suggestions;
+  return suggestions.reverse();
 }
 
 function replaceString(value, replacements) {
@@ -598,6 +601,7 @@ function projectCanonicalWorks(mangas = [], workGroups = {}) {
 }
 
 module.exports = {
+  MAX_IDENTITY_SUGGESTIONS,
   analyzeIdentityRecords,
   buildEditionSuggestions,
   buildIdentityRecord,

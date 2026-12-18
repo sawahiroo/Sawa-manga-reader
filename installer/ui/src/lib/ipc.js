@@ -21,7 +21,7 @@ const fakeOpts = {
     },
     java: {
       ok: 'warn',
-      label: 'Java 21 non détecté — runtime bundled sera utilisé',
+      label: 'Java 21+ non détecté. Les Sources web nécessitent une installation séparée de Java.',
     },
     proc: { ok: true, label: 'Aucun process Suwayomi/Sawa en cours', pids: [] },
     prev: { ok: true, label: 'Aucune installation précédente détectée' },
