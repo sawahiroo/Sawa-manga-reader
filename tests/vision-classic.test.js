@@ -72,7 +72,7 @@ describe('classical Vision restoration', () => {
       frame(24, 24, 432, 286, '#283747', '#5082bd')
       + frame(283, 125, 144, 151, '#283747', '#e7aa65')
       + frame(24, 340, 432, 346, '#283747', '#73ad8a')
-      + '<text x="70" y="605" fill="#253f36" font-size="24">En route vers l’aube</text>');
+      + '<path d="M70 595h14v8H70zm18 0h8v8h-8zm12 0h18v8h-18zm22 0h10v8h-10z" fill="#253f36"/>');
     const sourceHash = sha(page);
     const { images } = await enhancePage(page, { exposure: 8, contrast: 12, denoise: 18 });
     expect(images).toHaveLength(1);
