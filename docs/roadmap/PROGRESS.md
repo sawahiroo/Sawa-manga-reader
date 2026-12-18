@@ -1,10 +1,10 @@
 # Avancement
 
-Dernière mise à jour le 14 décembre 2026. **Le mandat final complète la Phase 8 de Sawa 5.1.0.** REL-001 conserve sa validation. REL-002 et huit lots complémentaires couvrent les artefacts, les fonctionnalités, l’UX, les ressources, Vision, la persistance, la sécurité et la documentation de distribution. Branche `codex/sawa-architecture-migration`, référence 5.0.2 à `12ae440`. [Checkpoint de stabilisation](../audit/PHASE_8_CHECKPOINT.md)
+Dernière mise à jour le 18 décembre 2026. La qualification finale de Sawa 5.1.0 porte sur la branche `codex/sawa-architecture-migration` au-dessus de `64623dfe` et la référence 5.0.2 à `12ae440`. Le gel sur 5 000 œuvres au contenu identique et le rognage de Classique à sa largeur minimale ont été corrigés. Les installateurs reconstruits et les résultats des campagnes sont rassemblés dans le rapport de clôture. [Rapport de qualification](../audit/FINAL_RELEASE_READINESS.md)
 
-Le [registre](TASK_REGISTRY.md) recense **54 tâches validées sur 64** après extension du périmètre. Vision vérifie les corrections manuelles, les variantes non destructives et le runtime ONNX sur deux plateformes avec DirectML qualifié sous Windows. [Résultats Vision](../testing/TEST_RESULTS.md#vision--phase-7--13-décembre-2026) · [Corpus Vision](../testing/VISION_CORPUS.md)
+Le [registre](TASK_REGISTRY.md) recense **64 tâches validées sur 64**. TRK-001 est clôturée après les canaris de progression AniList et MyAnimeList. Vision vérifie les corrections manuelles, les variantes non destructives et le runtime ONNX sur deux plateformes, avec DirectML qualifié sous Windows. Le nouvel essai du pipeline Node sur 112 planches confirme la conservation des originaux et mesure les limites du corpus. [Résultats Vision](../testing/TEST_RESULTS.md#vision--phase-7--13-décembre-2026) · [Corpus Vision](../testing/VISION_CORPUS.md)
 
-Connected Library compte six lots validés sur sept. TRK-001 attend des comptes et des applications OAuth de test autorisés. [Contrats et capacités](../architecture/CONNECTED_LIBRARY.md) · [Résultats Connected Library](../testing/TEST_RESULTS.md#connected-library--phase-6--12-décembre-2026)
+Connected Library compte sept lots validés sur sept. Les deux canaris confirment la connexion OAuth, l’écriture de progression via la file Sawa et la relecture distante. [Canaris réels](../testing/TRK_001_LIVE_QUALIFICATION.md#canari-myanimelist-du-18-décembre-2026)
 
 STAT-002 présente le calendrier, les tendances et l’export CSV du profil dans les trois interfaces. Les parcours vérifient les périodes vides, le fuseau, le fichier réellement écrit et le cloisonnement du coffre et de l’incognito. [Résultats STAT-002](../testing/TEST_RESULTS.md#personal-experience--tableau-de-bord-et-export-stat-002--12-décembre-2026)
 
@@ -32,8 +32,8 @@ Le deuxième lot active la progression SQLite au démarrage et lie la lecture et
 
 Le lot de clôture installe le Core 3, ajoute la collecte de lecture et la gestion dans les paramètres. Les sauvegardes restaurent le coffre sous Windows et Ubuntu. La reconstruction préserve les tâches et le texte OCR. [Résultats de la phase 2](../testing/TEST_RESULTS.md#data--profiles--clôture-windows-et-ubuntu--11-décembre-2026)
 
-La CI de clôture Foundation passe 418 tests par job sous Windows et Ubuntu 24.04. Les campagnes locales Foundation ont passé 36 scénarios Playwright Windows et 13 scénarios sur les binaires Windows. Sous Linux Mint 22.3 avec Xvfb, le paquet npm passe 12 scénarios et le paquet pnpm en passe 4. La session Cinnamon installée reste à éprouver. [Résultats de vérification](../testing/TEST_RESULTS.md)
+La CI de clôture Foundation passe 418 tests par job sous Windows et Ubuntu 24.04. Les campagnes locales Foundation ont passé 36 scénarios Playwright Windows et 13 scénarios sur les binaires Windows. Sous Linux Mint 22.3 avec Xvfb, le paquet npm passe 12 scénarios et le paquet pnpm en passe 4. Les campagnes suivantes ont exercé le paquet Debian depuis Cinnamon. [Résultats de vérification](../testing/TEST_RESULTS.md) · [Installations](../audit/INSTALLATION_QUALIFICATION.md)
 
 Les parcours historiques et les fonctionnalités nouvelles sont détaillés dans le [registre fonctionnel](FEATURE_REGISTRY.md). Le [plan de migration](../migration/MIGRATION_PLAN.md) décrit les critères d’activation par domaine.
 
-Les risques restants concernent le dialogue de consentement UAC, les avis de l’outillage et les prochaines intégrations de connecteurs. [Risques](RISKS.md) [Prochaines étapes](NEXT_STEPS.md)
+Les risques restants concernent la disponibilité des services OAuth, les avis de l'outillage et les limites de plateforme consignées. [Risques](RISKS.md) · [Prochaines étapes](NEXT_STEPS.md)

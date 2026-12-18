@@ -9075,6 +9075,16 @@ img { display: block; max-width: 100%; }
   justify-content: flex-start;
 }
 
+@media (max-width: 1200px) {
+  .sawa-classic .topbar-shell {
+    align-items: stretch;
+  }
+
+  .sawa-classic .topbar-shell > :is(.topbar-left, .topbar-right) {
+    flex: 0 0 auto;
+  }
+}
+
 .search-box {
   flex: 1 1 360px;
   min-width: min(360px, 100%);

@@ -28,4 +28,18 @@ describe('third-party notices and credits', () => {
     expect(combined).toContain('inspiration');
     expect(notices).toContain('Sawa does not copy Kavita source code');
   });
+
+  it('ships upstream notices in both application packaging configurations', () => {
+    const app = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+    const customBackend = fs.readFileSync('installer/build/nsis-backend.yml', 'utf8').replaceAll('\r\n', '\n');
+    for (const [from, to] of [
+      ['THIRD_PARTY_NOTICES.md', 'licenses/THIRD_PARTY_NOTICES.md'],
+      ['src/assets/fonts/Geist-LICENSE.txt', 'licenses/Geist-OFL.txt'],
+      ['licenses/Suwayomi-MPL-2.0.txt', 'licenses/Suwayomi-MPL-2.0.txt']
+    ]) {
+      expect(app.build.extraResources).toContainEqual({ from, to });
+      expect(customBackend).toContain(`- from: "${from}"\n    to: "${to}"`);
+      expect(fs.existsSync(from)).toBe(true);
+    }
+  });
 });

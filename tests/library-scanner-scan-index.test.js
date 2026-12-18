@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const { scanLibrary } = require('../electron/services/libraryScanner.cjs');
+const { buildScanRelocationMaps, scanLibrary } = require('../electron/services/libraryScanner.cjs');
 
 const tempDirs = [];
 
@@ -55,6 +55,33 @@ afterEach(() => {
 });
 
 describe('scanLibrary scanIndex compatibility', () => {
+  it('only remaps collisions when the path tail is unique within the content and entry type', () => {
+    const entry = (type, legacyId, contentId, ...parts) => ({
+      type, legacyId, contentId, path: path.join(...parts)
+    });
+    const previous = [
+      entry('manga', 'old-manga', 'shared', 'before', 'Series A'),
+      entry('manga', 'same-manga', 'shared', 'before', 'Series B'),
+      entry('chapter', 'old-chapter', 'shared', 'before', 'Series A', 'Chapter 1'),
+      entry('chapter', 'other-chapter', 'shared', 'before', 'Series B', 'Chapter 1'),
+      entry('chapter', 'ambiguous-1', 'shared', 'first', 'Series C', 'Chapter 1'),
+      entry('chapter', 'ambiguous-2', 'shared', 'second', 'Series C', 'Chapter 1'),
+      entry('manga', 'unique', 'unique-content', 'before', 'Old name')
+    ];
+    const next = [
+      entry('manga', 'new-manga', 'shared', 'after', 'series a'),
+      entry('manga', 'same-manga', 'shared', 'after', 'Series B'),
+      entry('chapter', 'new-chapter', 'shared', 'after', 'series a', 'chapter 1'),
+      entry('chapter', 'ambiguous-next', 'shared', 'after', 'Series C', 'Chapter 1'),
+      entry('chapter', 'unknown-tail', 'shared', 'after', 'Series D', 'Chapter 1'),
+      entry('manga', 'renamed', 'unique-content', 'after', 'New name')
+    ];
+    const maps = buildScanRelocationMaps({ entries: { ...previous } }, { entries: next });
+
+    expect([...maps.mangaIdMap]).toEqual([['old-manga', 'new-manga'], ['unique', 'renamed']]);
+    expect([...maps.chapterIdMap]).toEqual([['old-chapter', 'new-chapter']]);
+  });
+
   it('keeps content identities stable when previous scanIndex is stored as an object map', () => {
     const { categoryPath } = makeFixtureLibrary();
     const first = scanLibrary(makePersistedState(categoryPath));

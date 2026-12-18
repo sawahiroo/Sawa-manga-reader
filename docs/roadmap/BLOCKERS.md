@@ -1,5 +1,9 @@
 # Blocages et accès externes
 
-Les travaux locaux sur la référence 5.0.2 peuvent avancer. Les futures validations de synchronisation nécessitent des identifiants de test autorisés et des applications OAuth associées à F11. Les tests de connecteurs externes peuvent démarrer sur des fixtures ou des services dédiés. Les validations de Vision dépendent d’un corpus et de modèles aux droits documentés, puis de la disponibilité de matériels CPU/GPU pour la matrice retenue.
+## TRK-001 · accès OAuth réels
 
-Les scénarios de l’assistant Windows et d’installation Mint doivent être suivis indépendamment des validations depuis les sources. Leur statut réel figure dans [TEST_RESULTS](../testing/TEST_RESULTS.md).
+Le blocage de TRK-001 est levé depuis le 18 décembre. Les canaris OAuth AniList et MyAnimeList confirment l’écriture, la relecture et le retrait des entrées de test. [Canaris réels](../testing/TRK_001_LIVE_QUALIFICATION.md#canari-myanimelist-du-18-décembre-2026)
+
+## Installation et accès de laboratoire
+
+Les installations de laboratoire font l'objet de comptes rendus liés à chaque SHA-256. Les résultats des suites et ceux des installations sont disponibles avec leurs dates et leur environnement. [Installation](../audit/INSTALLATION_QUALIFICATION.md) · [Résultats de test](../testing/TEST_RESULTS.md)

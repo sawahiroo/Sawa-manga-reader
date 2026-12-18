@@ -46,7 +46,7 @@ export function UninstallPage({ state, dispatch }) {
           { task: 'Registre', m: 'Nettoyage HKCU/HKLM\\Software\\Sawa', p: 60 },
           {
             task: 'Registre',
-            m: '  protocole sawa://, associations .cbz/.cbr/.cb7/.pdf',
+            m: '  anciennes associations propres à Sawa',
             p: 72,
           },
           { task: 'Raccourcis', m: 'Bureau, Menu Démarrer, Auto-start', p: 84 },
@@ -137,7 +137,7 @@ export function UninstallPage({ state, dispatch }) {
       >
         <Notice kind="warn" title="Cette opération supprimera :">
           Sawa Manga Library.exe · resources · vendor/suwayomi · raccourcis menu Démarrer /
-          bureau · associations de fichiers · entrées du registre.
+          bureau · anciennes associations propres à Sawa · entrées du registre.
         </Notice>
 
         <div className="card" style={{ padding: '12px 14px' }}>
@@ -147,20 +147,20 @@ export function UninstallPage({ state, dispatch }) {
           <Check
             on={keepData}
             onClick={() => setKeepData(!keepData)}
-            title="Conserver mes données utilisateur"
-            desc="user-data/*.json — progression, favoris, tags, collections, coffre, reading queue"
+            title="Conserver les données utilisateur historiques"
+            desc="Fichiers de la version historique. La base SQLite du profil est conservée."
           />
           <Check
             on={keepLib}
             onClick={() => setKeepLib(!keepLib)}
-            title="Conserver le dossier bibliothèque"
-            desc="Vos fichiers manga locaux (fortement recommandé — non reconstructibles)"
+            title="Conserver la bibliothèque gérée par Sawa"
+            desc="Dossier interne de Sawa. Les dossiers externes ajoutés à la bibliothèque sont conservés."
           />
           <Check
             on={keepRuntime}
             onClick={() => setKeepRuntime(!keepRuntime)}
-            title="Conserver les caches dérivés"
-            desc="SQLite, OCR, thumbnails — reconstructibles depuis les JSON + fichiers source"
+            title="Conserver les caches et les Sources web"
+            desc="Index SQLite dérivé, miniatures et données locales du moteur Sources web."
           />
         </div>
 

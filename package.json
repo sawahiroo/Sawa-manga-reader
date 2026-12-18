@@ -1,6 +1,6 @@
 {
   "name": "sawa-manga-library",
-  "version": "5.1.0",
+  "version": "6.0.0",
   "description": "Bibliothèque manga locale premium — Electron + React + Vite",
   "homepage": "https://github.com/tsukihiro-nomel/Sawa-manga-reader",
   "main": "electron/main.cjs",
@@ -84,6 +84,18 @@
       {
         "from": "packages/native/RUST-LICENSES.txt",
         "to": "licenses/RUST-LICENSES.txt"
+      },
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "licenses/THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "src/assets/fonts/Geist-LICENSE.txt",
+        "to": "licenses/Geist-OFL.txt"
+      },
+      {
+        "from": "licenses/Suwayomi-MPL-2.0.txt",
+        "to": "licenses/Suwayomi-MPL-2.0.txt"
       }
     ],
     "asar": true,

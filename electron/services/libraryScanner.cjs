@@ -118,6 +118,47 @@ function getScanEntries(scanIndex) {
   return [];
 }
 
+function relocationPathTail(entry) {
+  const parts = path.normalize(String(entry.path || '')).split(path.sep).filter(Boolean);
+  const depth = entry.type === 'chapter' ? 2 : 1;
+  return parts.slice(-depth).join(path.sep).toLowerCase();
+}
+
+function buildScanRelocationMaps(previousIndex, nextIndex) {
+  const mangaIdMap = new Map();
+  const chapterIdMap = new Map();
+  const byType = new Map([
+    ['manga', { groups: new Map(), idMap: mangaIdMap }],
+    ['chapter', { groups: new Map(), idMap: chapterIdMap }]
+  ]);
+
+  for (const entry of getScanEntries(previousIndex)) {
+    const groups = byType.get(entry?.type)?.groups;
+    if (!groups || !entry.contentId) continue;
+    let group = groups.get(entry.contentId);
+    if (!group) {
+      group = { first: entry, count: 0, byTail: new Map() };
+      groups.set(entry.contentId, group);
+    }
+    group.count += 1;
+    const tail = relocationPathTail(entry);
+    group.byTail.set(tail, group.byTail.has(tail) ? null : entry);
+  }
+
+  for (const entry of getScanEntries(nextIndex)) {
+    const type = byType.get(entry?.type);
+    const group = type?.groups.get(entry?.contentId);
+    if (!group || !entry.legacyId) continue;
+    // Keep an unambiguous content match even if it was renamed. Collisions require a unique path tail.
+    const previous = group.count === 1 ? group.first : group.byTail.get(relocationPathTail(entry));
+    if (previous?.legacyId && previous.legacyId !== entry.legacyId) {
+      type.idMap.set(previous.legacyId, entry.legacyId);
+    }
+  }
+
+  return { mangaIdMap, chapterIdMap };
+}
+
 const SCAN_ENTRY_COMPARISON_FIELDS = [
   'type',
   'legacyId',
@@ -901,6 +942,7 @@ module.exports = {
   isPdfFile,
   isCbzFile,
   buildCompactIndex,
+  buildScanRelocationMaps,
   areScanIndexesEquivalent,
   hasCategoryAvailabilityChanged
 };

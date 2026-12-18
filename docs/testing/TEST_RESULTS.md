@@ -1,5 +1,26 @@
 # Résultats de vérification
 
+## Qualification finale 5.1.0 · 16 et 17 décembre 2026
+
+Campagne de la branche `codex/sawa-architecture-migration` au-dessus de `64623dfe`. Les chemins de preuve dans `release/phase8` sont locaux et ignorés par Git. Les suites utilisent des données synthétiques.
+
+| Exécution | Résultat et portée |
+| --- | --- |
+| `npm test -- --reporter=dot` | 578 réussis dans 131 fichiers sur le candidat avec les deux correctifs du 17 décembre, archives natives, ONNX CPU et DirectML. Les nouveaux tests couvrent l'ordre des suggestions d'éditions et les collisions dans le rapprochement des scans. |
+| `npm run typecheck` | Réussi. |
+| `cargo test --locked --workspace` | 9 tests réussis, répartis entre CBZ et formats supplémentaires. |
+| Régressions ciblées persistance et suivi | 20 réussies. Les copies échouent de façon contrôlée, se nettoient et se réessaient. Les tests de suivi restent sur réponses contrôlées. |
+| `npm audit --omit=dev` et `npm audit` | Zéro avis sur l'arbre de production, treize avec l'outillage dont un élevé. [Portée de l'audit](../audit/FINAL_SECURITY_DATA_AUDIT.md) |
+| Campagne Windows et Mint installés | Le NSIS standard final passe l'upgrade 5.0.2, neuf essais depuis l'installation fraîche puis le retrait. Le paquet Mint final passe deux scénarios installés dans Cinnamon et le lancement avec sandbox. Sous Xvfb, onze essais de lecture et migration, huit essais de runtimes et le cycle APT avec retour à 5.0.2 et désinstallation passent. Les preuves sont détaillées pour chaque empreinte dans [la qualification d'installation](../audit/INSTALLATION_QUALIFICATION.md). |
+| Vision runtime sur 112 pages | Détection, variantes classique et ONNX CPU, mesures de qualité et contrôle de l'original réussis selon le protocole. [Corpus](VISION_CORPUS.md) |
+| Interface, ressources et scans | Trois captures Electron publiques, douze captures aux échelles Chromium 1,25 et 1,50, lecture avec 1, 5, 10 et 20 onglets, trois cycles à cinq tailles de bibliothèque et douze tours de pages pendant un scan de 5 000 œuvres. [Protocole, mesures et limites](FINAL_PERFORMANCE_QUALIFICATION.md) |
+| Correctifs du 17 décembre | À 5 000 œuvres au contenu identique, l'analyse d'éditions finit et quatre tris aboutissent pendant l'analyse. La liste exposée compte 256 suggestions. Les séries aux médias distincts passent les interactions jusqu'à 10 000 œuvres. À 1 160 pixels CSS, les huit commandes de Classique sont visibles dans la fenêtre native corrigée. [Mesures](FINAL_PERFORMANCE_QUALIFICATION.md) |
+| Reprise de l'identité et budgets finaux | Six scénarios Electron repassent après le nouvel index de rapprochement, dont le déplacement de dossier et la conservation des références et de la progression. Les quatre budgets Windows sont au vert. Un essai direct de 10 000 rapprochements sur la même signature prend 49 ms. [Mesures de référence](BENCHMARK_RESULTS.md#rejeu-des-budgets-après-les-correctifs-du-17-décembre-2026) |
+| Suite Electron Windows complète après les deux correctifs | 94 scénarios réussis et 5 ignorés en 7,4 min. Quatre concernent les paquets et un le montage SMB Linux. La campagne couvre les trois interfaces, WinRT OCR, UI Automation, Suwayomi et le modèle Vision sur CPU. |
+| OAuth sur services | AniList et MyAnimeList passent l’échange OAuth, l’écriture d’un chapitre via la file Sawa et la relecture distante indépendante. Les deux entrées de test sont retirées et leur absence est vérifiée. [Canaris réels](TRK_001_LIVE_QUALIFICATION.md) |
+
+[Rapport canonique et verdict](../audit/FINAL_RELEASE_READINESS.md)
+
 ## Référence Windows à 12ae440 · 9 décembre 2026
 
 | Exécution | Résultat et limites |
@@ -402,3 +423,7 @@ Windows passe 563 tests Vitest dans 130 fichiers, avec les archives natives, ONN
 | Dépendances | `npm audit --omit=dev` ne signale aucun avis. L’audit avec le développement signale onze entrées modérées et une haute pour `tar`, utilisé par la chaîne de packaging. Le saut de version majeur de `tar` modifie son API. [Avis node-tar](https://github.com/advisories/GHSA-mhqm-9wj8-w7r4) · [Notes de version node-tar 8](https://github.com/isaacs/node-tar/releases/tag/v8.0.0) |
 
 [Tests de migration de stabilisation](../../tests/phase8-data.test.js) · [Checkpoint](../audit/PHASE_8_CHECKPOINT.md) · [Matrice de parité](../audit/FEATURE_PARITY.md) · [Benchmarks](BENCHMARK_RESULTS.md)
+
+## Publication 6.0.0
+
+La campagne ciblée 6.0.0 suit le changement de version et la reconstruction des paquets. Les résultats datés de 5.1.0 restent historiques.

@@ -1,4 +1,5 @@
 const {
+  MAX_IDENTITY_SUGGESTIONS,
   buildEditionSuggestions,
   buildIdentityRecord,
   classifyIdentityPair,
@@ -20,7 +21,7 @@ function mergeSuggestions(existing = [], incoming = []) {
     if (!suggestion?.id || decided.has(suggestion.id)) continue;
     byId.set(suggestion.id, { ...suggestion, status: 'pending', decidedAt: null });
   }
-  return [...byId.values()].slice(-256);
+  return [...byId.values()].slice(-MAX_IDENTITY_SUGGESTIONS);
 }
 
 function currentIdentityRecords(mangas = [], storedRecords = {}) {
@@ -121,6 +122,7 @@ function createIdentityService(dependencies = {}) {
     const result = await worker({
       previousRecords: state.identityRecords || {},
       privateMangaIds: state.vault?.privateMangaIds || [],
+      workGroups: state.workGroups,
       mangas
     });
     if (contextSignature() !== signatureBefore) {
@@ -142,7 +144,6 @@ function createIdentityService(dependencies = {}) {
         result.currentRecords?.[move.toMangaId]
       ));
     }
-    const editionSuggestions = buildEditionSuggestions(result.currentRecords, state.workGroups);
     const persisted = updateState((draft) => {
       remapPersistedReferences(draft, result.analysis.exactMoves, allChapterMoves);
       draft.identityRecords = {
@@ -151,7 +152,7 @@ function createIdentityService(dependencies = {}) {
       };
       draft.identitySuggestions = mergeSuggestions(
         draft.identitySuggestions,
-        [...result.analysis.suggestions, ...editionSuggestions]
+        [...result.analysis.suggestions, ...result.editionSuggestions]
       );
       draft.identityMediaIssues = (result.mediaIssues || []).slice(-256);
       return draft;

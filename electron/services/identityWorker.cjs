@@ -196,7 +196,12 @@ async function enrichMangasWithStrongHashes(mangas = [], options = {}) {
 }
 
 async function runWorker(input = {}) {
-  const { analyzeIdentityRecords, buildIdentityRecord } = require('./identityWorks.cjs');
+  const {
+    MAX_IDENTITY_SUGGESTIONS,
+    analyzeIdentityRecords,
+    buildEditionSuggestions,
+    buildIdentityRecord
+  } = require('./identityWorks.cjs');
   const privateIds = new Set(input?.privateMangaIds || []);
   const enriched = await enrichMangasWithStrongHashes(input?.mangas || [], { concurrency: 2 });
   const { mangas, mediaIssues } = enriched;
@@ -208,7 +213,9 @@ async function runWorker(input = {}) {
     ok: true,
     currentRecords,
     mediaIssues,
-    analysis: analyzeIdentityRecords(input?.previousRecords || {}, currentRecords)
+    analysis: analyzeIdentityRecords(input?.previousRecords || {}, currentRecords),
+    // At most one persisted list of candidates can be removed by prior decisions during the merge.
+    editionSuggestions: buildEditionSuggestions(currentRecords, input?.workGroups, 2 * MAX_IDENTITY_SUGGESTIONS)
   };
 }
 

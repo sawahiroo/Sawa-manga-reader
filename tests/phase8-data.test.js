@@ -16,7 +16,7 @@ import visionPages from '../electron/services/visionPageService.cjs';
 const { CORE_DB_FILE, createCoreStore } = coreStore;
 const { openReadingProfile, resolveReadingProfile } = readingProfile;
 const { readLegacyProgress, readLegacyProfileState } = storage;
-const { captureMigrationSnapshot } = migrationSnapshot;
+const { captureMigrationSnapshot, restoreMigrationSnapshot, verifyMigrationSnapshot } = migrationSnapshot;
 const { createConnectedLibrary } = connectedLibrary;
 const { findManualPage, saveManualPage } = visionPages;
 const execute = promisify(execFile);
@@ -84,6 +84,40 @@ afterEach(() => {
 });
 
 describe('REL-001 migration et restauration isolées', () => {
+  it.each(['capture', 'restauration'])('retire la destination incomplète si la %s rencontre un disque plein', async (stage) => {
+    const rootState = path.join(source, 'state.json');
+    const firstRun = path.join(source, 'first-run-scan.json');
+    write(rootState, { stateVersion: 7, progress });
+    write(firstRun, { pending: true });
+    const originalHashes = [rootState, firstRun, media].map(sha256);
+    const portable = path.join(root, 'portable');
+    const target = path.join(root, 'candidate');
+    if (stage === 'restauration') await captureMigrationSnapshot(source, portable, '5.1.0');
+    const operation = stage === 'capture'
+      ? () => captureMigrationSnapshot(source, target, '5.1.0')
+      : () => restoreMigrationSnapshot(portable, target);
+
+    const copyFile = fs.promises.copyFile;
+    const failure = vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to) => {
+      if (path.basename(to) === 'state.json') {
+        expect(fs.existsSync(path.join(target, 'first-run-scan.json'))).toBe(true);
+        throw Object.assign(new Error('Disque plein dans la fixture.'), { code: 'ENOSPC' });
+      }
+      return copyFile(from, to);
+    });
+    try {
+      await expect(operation()).rejects.toMatchObject({ code: 'ENOSPC' });
+      expect(fs.existsSync(target)).toBe(false);
+      expect([rootState, firstRun, media].map(sha256)).toEqual(originalHashes);
+      if (stage === 'restauration') await expect(verifyMigrationSnapshot(portable)).resolves.toMatchObject({ files: ['first-run-scan.json', 'state.json'] });
+    } finally {
+      failure.mockRestore();
+    }
+
+    await expect(operation()).resolves.toMatchObject({ fileCount: 2 });
+    expect(sha256(path.join(target, 'state.json'))).toBe(originalHashes[0]);
+  });
+
   it.each(['v1', 'v2', 'split-v7'])('restaure %s avant activation, active le Core 3 et revient au format de départ', async (format) => {
     const categories = [{ id: 'shared-library', path: path.dirname(media) }];
     const reader = { progress, readerPrefs: guide };

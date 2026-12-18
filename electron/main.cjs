@@ -107,6 +107,7 @@ const {
   scanLibrary,
   makeId,
   buildCompactIndex,
+  buildScanRelocationMaps,
   isPdfFile,
   areScanIndexesEquivalent,
   hasCategoryAvailabilityChanged
@@ -3046,39 +3047,7 @@ function remapSessionIdentifiers(state, mangaIdMap, chapterIdMap) {
 }
 
 function reconcilePersistedStateWithLibrary(persisted, rawLibrary) {
-  const previousEntries = getScanEntries(persisted?.scanIndex);
-  const nextEntries = getScanEntries(rawLibrary?.scanIndex);
-  if (previousEntries.length === 0 || nextEntries.length === 0) {
-    return { changed: false, persisted };
-  }
-
-  const previousByContentId = new Map();
-  for (const entry of previousEntries) {
-    if (!entry?.contentId) continue;
-    const matches = previousByContentId.get(entry.contentId) || [];
-    matches.push(entry);
-    previousByContentId.set(entry.contentId, matches);
-  }
-  const pathTail = (entry) => {
-    const normalized = path.normalize(String(entry?.path || ''));
-    const parts = normalized.split(path.sep).filter(Boolean);
-    const depth = entry?.type === 'chapter' ? 2 : 1;
-    return parts.slice(-depth).join(path.sep).toLowerCase();
-  };
-  const mangaIdMap = new Map();
-  const chapterIdMap = new Map();
-
-  for (const entry of nextEntries) {
-    const candidates = (previousByContentId.get(entry?.contentId) || [])
-      .filter((candidate) => candidate?.type === entry?.type);
-    const structuralMatches = candidates.length > 1
-      ? candidates.filter((candidate) => pathTail(candidate) === pathTail(entry))
-      : candidates;
-    const previous = structuralMatches.length === 1 ? structuralMatches[0] : null;
-    if (!previous || !previous.legacyId || !entry?.legacyId || previous.legacyId === entry.legacyId) continue;
-    if (entry.type === 'manga') mangaIdMap.set(previous.legacyId, entry.legacyId);
-    if (entry.type === 'chapter') chapterIdMap.set(previous.legacyId, entry.legacyId);
-  }
+  const { mangaIdMap, chapterIdMap } = buildScanRelocationMaps(persisted?.scanIndex, rawLibrary?.scanIndex);
 
   if (mangaIdMap.size === 0 && chapterIdMap.size === 0) {
     return { changed: false, persisted };

@@ -9,7 +9,7 @@ const {
   analyzeIdentityInWorker,
   hashChapterContent
 } = require('../electron/services/identityWorker.cjs');
-const { buildEditionSuggestions } = require('../electron/services/identityWorks.cjs');
+const { MAX_IDENTITY_SUGGESTIONS, buildEditionSuggestions } = require('../electron/services/identityWorks.cjs');
 const temporaryDirectories = [];
 
 async function makeChapterFolder(name, files) {
@@ -28,6 +28,28 @@ afterEach(async () => {
 });
 
 describe('identity worker', () => {
+  it('only returns the bounded tail of matching editions and excludes grouped works', async () => {
+    const mangas = Array.from({ length: 40 }, (_, index) => ({
+      id: `edition-${index}`,
+      displayTitle: 'Même œuvre',
+      author: 'Auteur',
+      chapters: []
+    }));
+    const workGroups = { existing: { editionIds: ['edition-0', 'edition-39'] } };
+    const result = await analyzeIdentityInWorker({ mangas, workGroups });
+    const allMatches = buildEditionSuggestions(result.currentRecords, workGroups);
+    const limit = 2 * MAX_IDENTITY_SUGGESTIONS;
+
+    expect(allMatches).toHaveLength(703);
+    expect(result.editionSuggestions).toHaveLength(limit);
+    expect(result.editionSuggestions.map((suggestion) => suggestion.id))
+      .toEqual(allMatches.slice(-limit).map((suggestion) => suggestion.id));
+    expect(result.editionSuggestions.at(-1)).toMatchObject({
+      fromMangaId: 'edition-37',
+      toMangaId: 'edition-38'
+    });
+  });
+
   it('recognizes identical chapter contents after a folder move', async () => {
     const oldPath = await makeChapterFolder('old', { '001.jpg': 'page-one', '002.jpg': 'page-two' });
     const newPath = await makeChapterFolder('new', { '001.jpg': 'page-one', '002.jpg': 'page-two' });

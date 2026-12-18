@@ -56,13 +56,6 @@
   font-weight: 400; font-style: normal; font-display: swap;
 }
 
-/* Starlight Rune — used for decorative rune glyphs */
-@font-face {
-  font-family: 'Starlight Rune';
-  src: url('../../fonts/starlight-rune/StarlightRune-Personal Use.ttf') format('truetype');
-  font-weight: 400; font-style: normal; font-display: swap;
-}
-
 /* JetBrains Mono — supplied by scripts/copy-design.mjs (downloaded
    separately from the JetBrains CDN; falls back to Consolas if missing) */
 @font-face {
