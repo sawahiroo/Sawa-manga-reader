@@ -56,7 +56,8 @@ describe('classical Vision panel detection', () => {
   });
 
   it('returns a manual fallback for weak, blank and full-bleed pages', async () => {
-    const weak = await raster(400, 600, `<text x="80" y="200" fill="#ebebeb">Weak scan</text>`);
+    // Keep the weak marks independent of system font discovery on the test runner.
+    const weak = await raster(400, 600, '<path d="M80 200h18m5 0h8m5 0h14m-45 8h12m5 0h22" stroke="#ebebeb" stroke-width="2"/>');
     const blank = await raster(400, 600, '');
     const splash = await raster(400, 600, '<circle cx="200" cy="300" r="250" fill="black"/>');
     for (const page of [weak, blank, splash]) {
